@@ -113,8 +113,18 @@ def main():
     for source,flag,func in jobs:
         if flag and not enabled(flag):continue
         ran=True; start=now(); n=''; status='success'; msg=''
-        try: n,msg=func()
-        except Exception as e: status='failed'; msg=type(e).__name__; failed=True # do not log secrets/URLs with tokens
+        try:
+            result=func();n,msg=result[:2]
+            if len(result)==3:status=result[2]
+        except requests.RequestException as e:
+            status='failed';msg=type(e).__name__
+            if source not in ('WIKIDATA','RSS'):failed=True
+        except Exception as e:
+            status='failed';msg=type(e).__name__;failed=True # unexpected/storage errors remain fatal
+        print(f'{source}: {status}; {msg}; processed={n}',flush=True)
+        if status in ('partial','failed'):
+            if source in ('WIKIDATA','RSS') and not failed:print(f'::warning::{source} incomplete; see CRAWL_LOG',flush=True)
+            elif source not in ('WIKIDATA','RSS'):failed=True
         upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=start,finished_at=now(),source=source,status=status,rows_written='' if source=='TMDB' else n,message=f'{msg}; processed={n}')])
     if not ran: print('No authorized source enabled; schema initialized only.')
     if failed: raise SystemExit(1)

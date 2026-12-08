@@ -12,9 +12,11 @@ on:
         default: sync
       start_year:
         type: string
-        default: '2015'
+        description: 'Release start year (backfill and boxoffice_backfill only)'
+        default: '2019'
       end_year:
         type: string
+        description: 'Release end year (backfill and boxoffice_backfill only)'
         default: '2026'
 permissions:
   contents: read
@@ -59,7 +61,7 @@ jobs:
             enrich) python crawl.py --enrich-only ;;
             import) python crawl.py --import-only ;;
             coverage) BOV_ALLOWED=false python coverage.py --mode coverage ;;
-            boxoffice_backfill) python revenue.py --historical ;;
+            boxoffice_backfill) python revenue.py --historical --start "$START_YEAR" --end "$END_YEAR" ;;
             backfill) BOV_ALLOWED=false python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
             *)
               if ! BOV_ALLOWED=false python crawl.py --max-pages 30; then

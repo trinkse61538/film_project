@@ -85,22 +85,47 @@ def process_imports(book):
         upsert(book,'SOURCE_IMPORT',[dict(import_id=r['import_id'],result=result,processed_at=now())])
     return n,f'Approved imports applied={n}; review={failed}'
 
-def wikidata(book,limit=150):
-    """Exact TMDB ID linkage; distributor candidates only, not auto-approved."""
+def wikidata(book,limit=150,fetch=None,sleep=time.sleep):
+    """Small independent batches; preserve successful batches on network failures."""
+    fetch=fetch or requests.get
     existing={r['evidence_id'] for r in read_rows(book,'FIELD_EVIDENCE')}; films=read_rows(book,'FILMS')
-    # Rotate across date using a deterministic daily offset; never assume nonmatches are absent forever.
     ids=sorted({x['film_id'].split(':')[1] for x in films if re.fullmatch(r'tmdb:\d+',x['film_id'])})
-    if not ids:return 0,'No TMDB IDs'
-    offset=(date.today().toordinal()*limit)%len(ids); ids=(ids[offset:]+ids[:offset])[:limit]; out=[]
-    for i in range(0,len(ids),50):
-        values=' '.join('"'+x+'"' for x in ids[i:i+50])
+    if not ids:return 0,'No TMDB IDs','success'
+    offset=(date.today().toordinal()*limit)%len(ids); ids=(ids[offset:]+ids[:offset])[:limit]
+    written=0; checked=0; failed=0; consecutive=0; errors=set()
+    for i in range(0,len(ids),15):
+        batch=ids[i:i+15];values=' '.join('"'+x+'"' for x in batch)
         q='SELECT DISTINCT ?item ?mid ?distributorLabel WHERE { VALUES ?mid { '+values+' } ?item wdt:P4947 ?mid; wdt:P750 ?distributor. SERVICE wikibase:label { bd:serviceParam wikibase:language "vi,en". } } LIMIT 500'
-        res=requests.get('https://query.wikidata.org/sparql',params={'query':q,'format':'json'},headers={'User-Agent':'FilmOS/1.1 (https://film.khaitringuyen.com; research metadata)','Accept':'application/sparql-results+json'},timeout=45);res.raise_for_status()
-        for r in res.json()['results']['bindings']:
-            fid='tmdb:'+r['mid']['value']; val=r['distributorLabel']['value']; source=r['item']['value'].replace('http://','https://',1); eid='wd:'+key(fid,'distributor',val,source)
-            if eid not in existing:out.append(dict(evidence_id=eid,film_id=fid,field='distributor',value=val,source_url=source,status='pending',captured_at=now())); existing.add(eid)
-        time.sleep(1)
-    return upsert(book,'FIELD_EVIDENCE',out),f'Wikidata candidates; checked {len(ids)} IDs; territory not inferred'
+        bindings=None; stop=False
+        for attempt in range(2):
+            try:
+                res=fetch('https://query.wikidata.org/sparql',params={'query':q,'format':'json'},headers={'User-Agent':'FilmOS/1.3.3 (https://film.khaitringuyen.com; research metadata)','Accept':'application/sparql-results+json'},timeout=(8,25));res.raise_for_status()
+                bindings=res.json()['results']['bindings']
+                if not isinstance(bindings,list):raise ValueError('invalid response')
+                break
+            except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+                code=getattr(getattr(e,'response',None),'status_code',None)
+                errors.add('HTTP_'+str(code) if code else type(e).__name__)
+                if code in (401,403,429,451):stop=True;break
+                if code and code<500 and code!=408:break
+                if attempt==0:sleep(4)
+        if bindings is None:
+            failed+=len(batch);consecutive+=1
+            if stop or consecutive>=2:break
+            continue
+        checked+=len(batch);consecutive=0;out=[]
+        for r in bindings:
+            try:
+                mid=r['mid']['value'];val=r['distributorLabel']['value'];source=r['item']['value'].replace('http://','https://',1)
+                if mid not in batch or not val or not re.fullmatch(r'https://www.wikidata.org/entity/Q[1-9]\d*',source):continue
+            except (KeyError,TypeError,AttributeError):continue
+            fid='tmdb:'+mid;eid='wd:'+key(fid,'distributor',val,source)
+            if eid not in existing:out.append(dict(evidence_id=eid,film_id=fid,field='distributor',value=val,source_url=source,status='pending',captured_at=now()));existing.add(eid)
+        # Sheet errors propagate; only source fetch failures are nonfatal.
+        written+=upsert(book,'FIELD_EVIDENCE',out)
+        sleep(1)
+    status='success' if checked==len(ids) else ('partial' if checked else 'failed')
+    return written,f'Wikidata candidates; checked={checked}/{len(ids)}; failed={failed}; deferred={len(ids)-checked-failed}; errors={",".join(sorted(errors)) or "none"}; territory not inferred',status
 
 def feeds(book):
     """Operator-approved RSS/Atom URLs. Titles/links only; no automatic factual extraction."""
