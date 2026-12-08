@@ -24,3 +24,11 @@ SCHEMA.update({
  'PERSON_TRACK': 'person_id name enabled checked_at notes'.split(),
  'MARKET_EVENTS': 'event_id title start_date source_url captured_at'.split(),
 })
+
+# Additive Revenue Engine v1.3.1; historical snapshot schema stays unchanged.
+SCHEMA.update({
+ 'BOX_OFFICE_MAPPING': 'mapping_id film_id source_url status title release_date_vn director checked_at'.split(),
+ 'BOX_OFFICE_QUEUE': 'queue_id source_url discovered_at last_attempt next_due status attempts priority last_error'.split(),
+ 'BOX_OFFICE_STATE': 'state_id next_page updated_at'.split(),
+ 'BOX_OFFICE_LATEST': 'film_id as_of revenue_vnd scope source_url captured_at snapshot_id'.split(),
+})

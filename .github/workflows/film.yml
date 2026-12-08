@@ -58,14 +58,17 @@ jobs:
             init) python crawl.py --init-only ;;
             enrich) python crawl.py --enrich-only ;;
             import) python crawl.py --import-only ;;
-            coverage) python coverage.py --mode coverage ;;
-            boxoffice_backfill) python coverage.py --mode boxoffice_backfill ;;
+            coverage) BOV_ALLOWED=false python coverage.py --mode coverage ;;
+            boxoffice_backfill) python revenue.py --historical ;;
             backfill) BOV_ALLOWED=false python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
             *)
               if ! BOV_ALLOWED=false python crawl.py --max-pages 30; then
                 echo "::warning::Main crawl had errors; see CRAWL_LOG. Continuing coverage."
               fi
-              python coverage.py --mode sync ;;
+              if ! BOV_ALLOWED=false python coverage.py --mode sync; then
+                echo "::warning::Coverage had errors; continuing revenue sync."
+              fi
+              python revenue.py ;;
           esac
       - name: Export permitted data
         if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.PUBLIC_DATA_ALLOWED == 'true' && env.MODE != 'preview'
