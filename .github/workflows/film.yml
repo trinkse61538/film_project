@@ -1,0 +1,72 @@
+name: FilmOS - Crawl and Dashboard
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 0,10 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [sync, backfill, init, preview]
+        default: sync
+      start_year:
+        type: string
+        default: '2015'
+      end_year:
+        type: string
+        default: '2026'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: filmos-sync-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+      TMDB_ALLOWED: ${{ vars.TMDB_ALLOWED }}
+      BOV_ALLOWED: ${{ vars.BOV_ALLOWED }}
+      PUBLIC_DATA_ALLOWED: ${{ vars.PUBLIC_DATA_ALLOWED }}
+      MODE: ${{ inputs.mode || 'sync' }}
+      START_YEAR: ${{ inputs.start_year }}
+      END_YEAR: ${{ inputs.end_year }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests
+      - run: node tests/test_search.js
+      - name: Sync Google Sheets
+        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.MODE != 'preview'
+        shell: bash
+        run: |
+          case "$MODE" in
+            init) python crawl.py --init-only ;;
+            backfill) python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
+            *) python crawl.py --max-pages 30 ;;
+          esac
+      - name: Export permitted data
+        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.PUBLIC_DATA_ALLOWED == 'true' && env.MODE != 'preview'
+        run: python export_json.py
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy dashboard
+        id: deployment
+        uses: actions/deploy-pages@v4
