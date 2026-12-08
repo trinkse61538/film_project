@@ -3,4 +3,13 @@ main = "index.mjs"
 compatibility_date = "2026-12-08"
 [vars]
 DATABASE_URL = "https://film.khaitringuyen.com/data/database.json"
-PUBLIC_DATA_ALLOWED = "false"
+PUBLIC_DATA_ALLOWED = "true"
+AI_ENABLED = "true"
+AI_DAILY_LIMIT = "100"
+AI_CHAT_LIMIT = "15"
+[[durable_objects.bindings]]
+name = "FILM_STATE"
+class_name = "FilmState"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FilmState"]
