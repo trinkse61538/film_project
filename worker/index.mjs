@@ -4,7 +4,7 @@ const log=(stage,detail='')=>console.log(stage,detail); // Never log messages, i
 const day=()=>new Date(Date.now()+7*3600000).toISOString().slice(0,10);
 const stamp=db=>db.updated_at&&!isNaN(Date.parse(db.updated_at))?'\nDB: '+new Intl.DateTimeFormat('vi-VN',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Ho_Chi_Minh'}).format(new Date(db.updated_at))+' (VN)':'';
 const safeLimit=(v,d,max)=>/^\d+$/.test(String(v??''))?Math.min(max,Number(v)):d;
-const ttl=30*60*1000, dedupTTL=24*3600000;
+const ttl=120*60*1000, dedupTTL=24*3600000;
 async function loadDB(env){const r=await fetch(env.DATABASE_URL||'https://film.khaitringuyen.com/data/database.json',{headers:{accept:'application/json'},cf:{cacheTtl:30},signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('database_http_'+r.status);const db=await r.json();if(db.mode!=='live'||!Array.isArray(db.films))throw Error('database_not_live');return db;}
 async function send(env,chat,text){const r=await fetch('https://bot-api.zaloplatforms.com/bot'+env.ZALO_BOT_TOKEN.trim()+'/sendMessage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:chat,text:String(text).slice(0,1800)}),signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('zalo_http_'+r.status);const d=await r.json();if(!d.ok)throw Error('zalo_api_'+(Number(d.error_code)||'unknown'));}
 // Keep identities and conversation plans inside Cloudflare; AI sees only the current question and validated filters.
@@ -12,18 +12,20 @@ export class FilmState {
  constructor(state,env){this.state=state;this.env=env;this.queue=Promise.resolve();}
  fetch(request){const work=this.queue.then(()=>this.handle(request));this.queue=work.catch(()=>{});return work;}
  async handle(request){const path=new URL(request.url).pathname;const storage=this.state.storage;
-  if(path==='/reserve'){const d=day(),prev=await storage.get('budget')||{},n=prev.day===d?prev.n:0,max=safeLimit(this.env.AI_DAILY_LIMIT,100,1000);if(n>=max)return reply('limit',429);await storage.put('budget',{day:d,n:n+1});return reply('ok');}
+  if(path==='/reserve'){const d=day(),prev=await storage.get('budget')||{},n=prev.day===d?prev.n:0,max=safeLimit(this.env.AI_DAILY_LIMIT,300,1000);if(n>=max)return reply('limit',429);await storage.put('budget',{day:d,n:n+1});return reply('ok');}
   if(path!=='/event')return reply('Not found',404);
   const {chat,sender,id,text}=await request.json();const t=Date.now();let seen=(await storage.get('seen')||[]).filter(x=>t-x.at<dedupTTL).slice(-199);if(id&&seen.some(x=>x.id===id)){log('duplicate');return reply('ok');}
-  // One active conversation per sender within a chat. Bound storage and expire filters after 30 minutes.
+  // One active conversation per sender within a chat. Bound storage and expire filters after 120 minutes.
   let contexts=(await storage.get('contexts')||[]).filter(x=>t-x.at<ttl);let context=contexts.find(x=>x.sender===sender);let result,plan=null,db=null;
   try{
    if(text.trim()==='/reset'){contexts=contexts.filter(x=>x.sender!==sender);result={text:'Đã xóa ngữ cảnh tra cứu của bạn.'};}
    else if(/^\/(help|start)$/.test(text.trim())){result={text:help};}
+   else if(text.trim()==='/ai'){const d=day(),q=await storage.get('chat_quota')||{},used=q.day===d?q.n:0,cap=safeLimit(this.env.AI_CHAT_LIMIT,100,100);result={text:`AI hôm nay (cuộc trò chuyện): ${used}/${cap} lượt đã dùng; còn ${Math.max(0,cap-used)}. Trần toàn hệ thống ${safeLimit(this.env.AI_DAILY_LIMIT,300,1000)}/ngày. /revenue, /quality, /missing không dùng AI.`};}
    else{
     db=await loadDB(this.env);log('database_ok',String(db.films.length));
     const local=localPlan(text,db,context?.plan);
     if(local?.command==='help')result={text:help};
+    else if(local?.command==='no_context')result={text:'Chưa có ngữ cảnh. Hãy hỏi /revenue hoặc /revenue count trước.'};
     else if(local?.command==='more'){
       if(context?.plan&&context.next!=null&&context.version===db.updated_at){plan=context.plan;result=execute(plan,db,context.next);}else result={text:'Không có trang tiếp theo hoặc database vừa cập nhật. Hãy hỏi lại câu ban đầu.'};
     }else{
@@ -32,7 +34,7 @@ export class FilmState {
       const blocked=/(?:[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d{9,}\b|\b(?:so dien thoai|mat khau|api key|bot token|cccd|dia chi nha|kinh phi|goi von|hop tac|luot ve|loi nhuan|thi phan|trung binh|thang|quy|tet|ngoai tru)\b)/i.test(norm(text))||/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(text);
       if(!plan&&!blocked&&this.env.DEEPSEEK_API_KEY&&this.env.AI_ENABLED==='true'){
         const d=day(),quota=await storage.get('chat_quota')||{},used=quota.day===d?quota.n:0;
-        if(used>=safeLimit(this.env.AI_CHAT_LIMIT,15,100))reason='Đã đạt giới hạn AI cho cuộc hội thoại hôm nay.';
+        if(used>=safeLimit(this.env.AI_CHAT_LIMIT,100,100))reason='Đã đạt giới hạn AI cho cuộc hội thoại hôm nay.';
         else{
           const budget=this.env.FILM_STATE.get(this.env.FILM_STATE.idFromName('global-ai-budget'));
           const permit=await budget.fetch('https://internal/reserve',{method:'POST'});
@@ -59,7 +61,7 @@ export class FilmState {
 }
 export default {async fetch(request,env,ctx){
  const path=new URL(request.url).pathname;
- if(request.method==='GET'&&path==='/health')return reply('FilmOS webhook v1.3.0');
+ if(request.method==='GET'&&path==='/health')return reply('FilmOS webhook v1.3.4');
  if(request.method!=='POST'||path!=='/webhook')return reply('Not found',404);
  if(!env.ZALO_WEBHOOK_SECRET||!env.ZALO_BOT_TOKEN||env.PUBLIC_DATA_ALLOWED!=='true'||!env.FILM_STATE){log('not_configured');return reply('Not configured',503);}
  if(request.headers.get('X-Bot-Api-Secret-Token')!==env.ZALO_WEBHOOK_SECRET){log('forbidden');return reply('Forbidden',403);}

@@ -9,12 +9,13 @@ from urllib.robotparser import RobotFileParser
 import requests
 from bs4 import BeautifulSoup
 from store import spreadsheet, init_sheet, read_rows, upsert
-from coverage import BOV, match_bov, review, insert_reviews, titles, parts
+from coverage import BOV, review, insert_reviews, titles, parts, tmdb, film_record, country_vn, save_movies
 from enrich import key, norm
 
 TZ=ZoneInfo('Asia/Ho_Chi_Minh')
-AGENT='FilmOS/1.3.3 (https://film.khaitringuyen.com; film metadata research)'
+AGENT='FilmOS/1.3.4 (https://film.khaitringuyen.com; film metadata research)'
 ARCHIVE=urljoin(BOV,'movie_category/phim-viet-nam/')
+PUBLIC_SEEDS=('dia-dao-mat-troi-trong-bong-toi','chuyen-ma-gan-nha','doi-mat-duong','bau-vat-troi-cho','tai')
 class Blocked(RuntimeError): pass
 class SourceError(RuntimeError): pass
 
@@ -29,6 +30,57 @@ def movie_url(base,href):
     return ''
 def links(html,base):
     soup=BeautifulSoup(html,'html.parser');return sorted({u for a in soup.select('a[href]') if (u:=movie_url(base,a['href']))})
+def archive_links(html,base):
+    # Movie cards in the Vietnamese category use heading links. Ignore homepage/nav widgets.
+    soup=BeautifulSoup(html,'html.parser')
+    found={u for a in soup.select('h1 a[href],h2 a[href],h3 a[href],h4 a[href],h5 a[href],h6 a[href]') if (u:=movie_url(base,a['href']))}
+    return sorted(found) if found else links(html,base)
+
+def slug(v):return norm(v).replace(' ','-')
+def slug_index(films):
+    out={}
+    for f in films:
+        if 'VN' not in parts(f.get('country')):continue
+        for t in titles(f):
+            k=slug(t)
+            if k:out.setdefault(k,set()).add(f['film_id'])
+    return out
+
+def candidate_ids(u,index):return index.get(urlparse(u).path.rstrip('/').rsplit('/',1)[-1],set())
+
+def match_verified(r,films):
+    # Same catalogue, not a fuzzy-title-only match. Multi-director sets allowed.
+    dt=r.get('release_date_vn',''); yr=dt[:4] if dt else r.get('source_year',''); directors={norm(x) for x in re.split(r'[;,/]',r.get('director','')) if norm(x)}
+    title=norm(r.get('title','')); candidates=[]
+    if not title:return None
+    for f in films:
+        if 'VN' not in parts(f.get('country')):continue
+        ts=titles(f); fd=f.get('release_date_vn',''); fy=str(f.get('release_year','')); ds={norm(x) for x in parts(f.get('director'))}
+        same_date=bool(dt and fd and dt==fd); same_dir=bool(directors and ds and directors&ds); same_year=bool(yr and fy and yr==fy)
+        if dt and fd and not same_date:continue
+        if yr and fy and not same_year and not same_date:continue
+        if directors and ds and not same_dir:continue
+        exact=title in ts
+        # Subtitle variations only when exact VN date AND a matching director agree.
+        alias=any(len(min(title,x,key=len))>=8 and (title.startswith(x+' ') or x.startswith(title+' ')) for x in ts)
+        if exact and (same_date or same_dir or (same_year and r.get('archive_member') and len(title)>=8)) or alias and same_date and same_dir:candidates.append(f)
+    return candidates[0] if len(candidates)==1 else None
+
+def discover_tmdb(r,fetch=tmdb):
+    dt=r.get('release_date_vn','');yr=dt[:4] or r.get('source_year','')
+    if not r.get('archive_member') or not r.get('amount') or not re.fullmatch(r'(?:19|20)\d{2}',yr) or not r.get('title'):return None
+    rows=fetch('search/movie',query=r['title'],year=int(yr),language='vi-VN',include_adult='false').get('results',[])
+    hits=[x for x in rows if x.get('id') and norm(r['title']) in titles(x) and not x.get('adult')]
+    if not 1<=len(hits)<=3:return None
+    matches=[]
+    for x in hits:
+        d=fetch('movie/'+str(x['id']),language='vi-VN',append_to_response='credits,release_dates,videos')
+        if not country_vn(d):continue
+        f=film_record(d)
+        # For adding a new film, insist on VN date or director, not title/year alone.
+        if match_verified({**r,'archive_member':False},[f]):matches.append(d)
+    return matches[0] if len(matches)==1 else None
+
 def archive_next(html,base):
     soup=BeautifulSoup(html,'html.parser')
     for a in soup.select('a[href]'):
@@ -61,8 +113,8 @@ def parse_page(html,url):
             if n is not None:amounts.append(n)
     title='';dt='';director='';country=''
     for h in soup.select('h1,h2,h3'):
-        v=h.get_text(' ',strip=True);v=re.sub(r'^Doanh số phòng vé phim\s+','',v,flags=re.I);n=norm(v)
-        if not v or re.match(r'^\d',v) or n in ('details','storyline','doanh so','tong doanh so','tong doanh thu','suat chieu','so ve ban ra','ty le lap day','dang nhap','dang ky') or 'cao cap' in n or n.startswith('box office'):continue
+        v=h.get_text(' ',strip=True);explicit=bool(re.match(r'^Doanh số phòng vé phim\s+',v,re.I));v=re.sub(r'^Doanh số phòng vé phim\s+','',v,flags=re.I);n=norm(v)
+        if not v or (not explicit and re.fullmatch(r'[\d,.\s₫đ]+',v)) or n in ('details','storyline','doanh so','tong doanh so','tong doanh thu','suat chieu','so ve ban ra','ty le lap day','dang nhap','dang ky') or 'cao cap' in n or n.startswith('box office'):continue
         title=v;break
     def label(keys):
         for i,x in enumerate(lines):
@@ -78,9 +130,9 @@ def parse_page(html,url):
     vn_dates={parse_date(m[1]) for s in lines if (m:=re.fullmatch(r'([\d/-]+)\s*\((?:Việt Nam|Vietnam)\)',s,re.I))};vn_dates.discard('')
     dt=next(iter(vn_dates)) if len(vn_dates)==1 else ''
     if not vn_dates:dt=parse_date(label({'release date','ngay khoi chieu','ngay phat hanh'}))
-    director=label({'director','dao dien'});country=label({'country','quoc gia'})
+    director=label({'director','dao dien'});country=label({'country','quoc gia'}); raw_year=label({'release date','ngay khoi chieu','ngay phat hanh','release year','nam phat hanh'}); source_year=raw_year if re.fullmatch(r'(?:19|20)\d{2}',raw_year) else ''
     if not title or len(title)>250:return None
-    return dict(title=title,release_date_vn=dt,director=director,country=country,amount=amounts[0] if len(set(amounts))==1 else None,url=url)
+    return dict(title=title,release_date_vn=dt,director=director,country=country,source_year=source_year,amount=amounts[0] if len(set(amounts))==1 else None,url=url)
 
 def age_days(f,now):
     try:return (now.astimezone(TZ).date()-datetime.fromisoformat(f.get('release_date_vn','')).date()).days
@@ -114,12 +166,12 @@ def release_year(f, source_date=''):
 def valid_range(start,end):
     return start is not None and end is not None and 1800<=start<=end<=2100
 
-def select_jobs(queue,mapping,films,hot_links,t,limit,existing,year_range=None):
+def select_jobs(queue,mapping,films,hot_links,t,limit,existing,year_range=None,preferred=None):
     # A snapshot is immutable for a film/source/slot; errors use next_due backoff.
     groups={k:[] for k in ('HOT','WARM','MISSING','COLD')}
     for u,q in queue.items():
         m=mapping.get(u,{});fid=m.get('film_id');f=films.get(fid,{})
-        if q.get('status')=='disabled' or m.get('status')=='disabled' or not due(q,t):continue
+        if q.get('status') in ('disabled','foreign') or m.get('status')=='disabled' or (not due(q,t) and not (q.get('status')=='review' and q.get('last_error')=='unmatched_or_no_public_total')):continue
         if fid and snap_id(fid,u,t) in existing:continue
         if year_range and m.get('status') in ('verified','manual_approved') and fid in films:
             y=release_year(f,m.get('release_date_vn',''))
@@ -127,7 +179,7 @@ def select_jobs(queue,mapping,films,hot_links,t,limit,existing,year_range=None):
         g=cadence(f,t)[0] if fid else 'MISSING'
         if u in hot_links:g='HOT'
         groups[g].append((q.get('last_attempt',''),u))
-    for g in groups:groups[g].sort()
+    for g in groups:groups[g].sort(key=lambda x:(x[1] not in (preferred or set()),x[0],x[1]))
     # Reserve capacity for history even on busy days; unused capacity redistributed.
     quotas={'HOT':max(1,limit//2),'WARM':limit//8,'MISSING':limit//4,'COLD':limit//8}
     out=[]
@@ -181,44 +233,79 @@ def run(book,historical=False,fetch=None,t=None,year_range=None):
     fetch=fetch or PublicFetcher();films={f['film_id']:f for f in read_rows(book,'FILMS')};old=read_rows(book,'BOX_OFFICE');ids={r['snapshot_id'] for r in old};queue={r['source_url']:r for r in read_rows(book,'BOX_OFFICE_QUEUE') if movie_url(BOV,r['source_url'])==r['source_url']};mapping={r['source_url']:r for r in read_rows(book,'BOX_OFFICE_MAPPING') if movie_url(BOV,r['source_url'])==r['source_url']};state={r['state_id']:r for r in read_rows(book,'BOX_OFFICE_STATE')};changes={};pending=[];out=[];maps=[];hot=set();errors=0;status='success';pages=0
     def add(u):
         if u and u not in queue:queue[u]=changes[u]=dict(queue_id='bov:'+key(u),source_url=u,discovered_at=stamp,status='pending',attempts='0',priority='MISSING')
+    index=slug_index(films.values()); archive_members=set(); discovered=0; foreign=0; no_total=0; unmatched=0; repeats=0; reverse_attempts=0; reverse_added=0
     for u in mapping:add(u)
     # Preserve old URLs as candidates, but require validation before mapping.
     for r in old:add(movie_url(BOV,r.get('source_url','')))
     add(urljoin(BOV,'movie/sieu-lua-gap-sieu-lay/'))
+    for seed in PUBLIC_SEEDS:
+        u=urljoin(BOV,'movie/'+seed+'/')
+        add(u)
+    # Direct title-slug candidates are discovery only, verified after fetch. Rotate by absence in queue.
+    known_ids={r.get('film_id') for r in latest_rows(old)}
+    missing=[f for f in films.values() if f.get('film_id') not in known_ids and f.get('release_date_vn') and 'VN' in parts(f.get('country')) and (not year_range or (release_year(f) is not None and year_range[0]<=release_year(f)<=year_range[1]))]
+    missing.sort(key=lambda f:(str(f.get('release_year','')),str(f.get('film_id',''))),reverse=True)
+    for f in missing:
+        k=slug(f.get('title',''));u=movie_url(BOV,'/movie/'+k+'/') if k else ''
+        if not u or u in queue or len(candidate_ids(u,index))!=1:continue
+        add(u);discovered+=1
+        if discovered>= (20 if historical else 8):break
     try:
         try: page=max(1,min(1000,int(state.get('bov_archive',{}).get('next_page',1))))
         except ValueError:page=1
         # Homepage links prioritize recent films; amounts on homepage are NOT total gross.
-        home=fetch(BOV);hot=set(links(home,BOV));
+        home=fetch(BOV);hot={u for u in links(home,BOV) if u in mapping or candidate_ids(u,index)};
         for u in hot:add(u)
         # Always discover first archive page; persist separate progress across runs.
-        first=fetch(ARCHIVE);first_links=links(first,ARCHIVE)
+        first=fetch(ARCHIVE);first_links=archive_links(first,ARCHIVE)
         if not first_links:raise SourceError('archive no movie links')
         for u in first_links:add(u)
+        archive_members.update(first_links); fingerprints=set()
         for _ in range(4 if historical else 2):
             url=ARCHIVE+(f'page/{page}/' if page>1 else '')
-            html=first if page==1 else fetch(url);found=links(html,url)
+            html=first if page==1 else fetch(url);found=archive_links(html,url)
             if not found:raise SourceError('archive parser no movie links')
+            signature=tuple(found)
+            if signature in fingerprints:
+                repeats+=1
+                nxt=archive_next(html,url)
+                if nxt==page:nxt=1
+                upsert(book,'BOX_OFFICE_STATE',[dict(state_id='bov_archive',next_page=str(nxt),updated_at=stamp)])
+                break
+            fingerprints.add(signature);archive_members.update(found)
             for u in found:add(u)
             nextpage=archive_next(html,url);pages+=1
+            if nextpage==page:nextpage=1;repeats+=1
             upsert(book,'BOX_OFFICE_QUEUE',list(changes.values()));changes.clear()
             upsert(book,'BOX_OFFICE_STATE',[dict(state_id='bov_archive',next_page=str(nextpage),updated_at=stamp)])
             page=nextpage
             if page==1:break
-        jobs=select_jobs(queue,mapping,films,hot,t,70 if historical else 48,ids,year_range)
+        preferred={u for u in queue if candidate_ids(u,index) or u in archive_members}
+        jobs=select_jobs(queue,mapping,films,hot,t,70 if historical else 48,ids,year_range,preferred)
         for u in jobs:
             q=queue[u].copy();q['last_attempt']=stamp;q['attempts']=str(int(q.get('attempts') or '0')+1)
             try:
                 r=parse_page(fetch(u),u)
                 if not r:raise RuntimeError('film parser mismatch')
-                m=mapping.get(u,{});f=match_bov(r,list(films.values()))
+                m=mapping.get(u,{});r['archive_member']=u in archive_members;f=match_verified(r,list(films.values()))
                 # Explicitly approved manual mapping may resolve aliases; never ignore conflicting date/director.
                 if m.get('status')=='manual_approved' and m.get('film_id') in films:
                     candidate=films[m['film_id']];dt=r['release_date_vn'];d=norm(r['director']);cd={norm(x) for x in parts(candidate.get('director'))}
                     if 'VN' in parts(candidate.get('country')) and not (dt and candidate.get('release_date_vn') and dt!=candidate['release_date_vn']) and not (dt and candidate.get('release_year') and dt[:4]!=candidate['release_year']) and not (d and cd and d not in cd):f=candidate
+                if not f and not m.get('film_id') and u in archive_members and reverse_attempts<5 and os.getenv('TMDB_ALLOWED','').lower()=='true' and os.getenv('TMDB_TOKEN') and r.get('amount') and (not year_range or (r.get('release_date_vn','')[:4] or r.get('source_year','')).isdigit() and year_range[0]<=int(r.get('release_date_vn','')[:4] or r.get('source_year',''))<=year_range[1]):
+                    reverse_attempts+=1
+                    d=discover_tmdb(r)
+                    if d and 'tmdb:'+str(d['id']) not in films:
+                        save_movies(book,[(d,None)],films);reverse_added+=1
+                        index=slug_index(films.values());f=match_verified(r,list(films.values()))
                 if m.get('film_id') and (not f or m['film_id']!=f['film_id']):f=None
                 if not f:
-                    pending.append(review('BOV131',r['title'],u,'Missing public total or uncertain film identity; verify before accepting',director=r['director'],dt=r['release_date_vn']));q.update(status='review',priority='MISSING',next_due=iso(t+timedelta(days=7)),last_error='unmatched_or_no_public_total');continue
+                    country=norm(r.get('country',''))
+                    # Only explicit known foreign country AND no VN title candidate: never infer from an unknown title.
+                    if country in {'usa','united states','my','han quoc','south korea','japan','nhat ban','china','trung quoc','thailand','thai lan','india','an do','united kingdom','anh','france','phap'} and not candidate_ids(u,index) and not any(norm(r['title']) in titles(x) for x in films.values()):
+                        foreign+=1;q.update(status='foreign',priority='COLD',next_due=iso(t+timedelta(days=90)),last_error='explicit_non_vn_country');continue
+                    unmatched+=1
+                    pending.append(review('BOV131',r['title'],u,'Uncertain film identity; verify title/date/director or approve mapping',director=r['director'],dt=r['release_date_vn']));q.update(status='review',priority='MISSING',next_due=iso(t+timedelta(days=2)),last_error='identity_unmatched');continue
                 fid=f['film_id'];mid='bov:'+key(u)
                 # prevent two different BOV pages silently being assigned to the same film
                 if any(x!=u and a.get('film_id')==fid and a.get('status') in ('verified','manual_approved') for x,a in mapping.items()):
@@ -237,6 +324,7 @@ def run(book,historical=False,fetch=None,t=None,year_range=None):
                         # Do not mark the URL as successfully collected or delay its next_due.
                         continue
                 if r['amount'] is None:
+                    no_total+=1
                     pending.append(review('BOV131',r['title'],u,'Missing public total; verify before accepting',director=r['director'],dt=r['release_date_vn']))
                     q.update(status='review',priority='MISSING',next_due=iso(t+timedelta(days=7)),last_error='no_public_total');continue
                 sid=snap_id(fid,u,t)
@@ -247,7 +335,11 @@ def run(book,historical=False,fetch=None,t=None,year_range=None):
                 q.update(status='ok',priority=group,next_due=iso(t+timedelta(seconds=seconds)),last_error='none')
             except Blocked as e:
                 q.update(status='retry',next_due=iso(t+timedelta(hours=12)),last_error=str(e));status='partial';errors+=1;break
+            except SourceError as e:
+                if str(e)=='HTTP 404':q.update(status='review',next_due=iso(t+timedelta(days=30)),last_error='public_page_not_found');continue
+                q.update(status='retry',next_due=iso(t+timedelta(hours=12)),last_error=str(e));errors+=1
             except Exception as e:
+                if type(e).__module__.startswith('gspread'):raise
                 q.update(status='retry',next_due=iso(t+timedelta(hours=min(72,2**min(6,int(q['attempts']))))),last_error=type(e).__name__);errors+=1
             finally:queue[u]=changes[u]=q
     except Blocked as e:status='partial';errors+=1;print('BOV stopped:',str(e))
@@ -260,7 +352,7 @@ def run(book,historical=False,fetch=None,t=None,year_range=None):
     eligible={fid for fid,f in films.items() if not year_range or (release_year(f) is not None and year_range[0]<=release_year(f)<=year_range[1])}
     theatrical={fid for fid in eligible if films[fid].get('release_date_vn')}
     scope=f'{year_range[0]}-{year_range[1]}' if year_range else 'all'
-    return len(out),status,f'range={scope}; outside={outside}; unknown_year={unknown_year}; coverage={len(matched&eligible)}/{len(eligible)}; VN_date_coverage={len(matched&theatrical)}/{len(theatrical)}; slot={day} {which}; archive_pages={pages}; snapshots={len(out)}; mapped={len(mapping)}; queue={len(queue)}; review={len(pending)}; errors={errors}; latest={len(latest)}; as_of=observation date, not source timestamp'
+    return len(out),status,f'range={scope}; outside={outside}; unknown_year={unknown_year}; coverage={len(matched&eligible)}/{len(eligible)}; VN_date_coverage={len(matched&theatrical)}/{len(theatrical)}; slot={day} {which}; archive_pages={pages}; snapshots={len(out)}; slug_candidates={discovered}; reverse_added={reverse_added}; foreign={foreign}; unmatched={unmatched}; no_total={no_total}; repeated_pages={repeats}; mapped={len(mapping)}; queue={len(queue)}; review={len(pending)}; errors={errors}; latest={len(latest)}; as_of=observation date, not source timestamp'
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--historical',action='store_true');p.add_argument('--start',type=int);p.add_argument('--end',type=int);a=p.parse_args()
@@ -273,7 +365,7 @@ def main():
     else:
         try:n,status,msg=run(b,a.historical,year_range=yr)
         except (Blocked,requests.RequestException) as e:status='failed';msg=type(e).__name__+'; check robots/network'
-    upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=start,finished_at=iso(datetime.now(timezone.utc)),source='BOV_REVENUE_133',status=status,rows_written=str(n),message=msg)])
+    upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=start,finished_at=iso(datetime.now(timezone.utc)),source='BOV_REVENUE_134',status=status,rows_written=str(n),message=msg)])
     print(status,n,msg)
     if status in ('failed','partial'):print('::warning::Revenue source incomplete; see CRAWL_LOG')
 if __name__=='__main__':main()
