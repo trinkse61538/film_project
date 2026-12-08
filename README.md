@@ -1,36 +1,43 @@
-# FilmOS v1.0.0 — Film Market Database
-Vietnamese film metadata, Google Sheets, GitHub Pages and optional Zalo polling prototype. No FastAPI, no VPS, no Docker.
+# FilmOS v1.1.0 – Multi-source Intelligence
+Repo: https://github.com/trinkse61538/film_project · Sheet: https://docs.google.com/spreadsheets/d/1mDGdBOOjcBm6SF3Q_2aE9GjfV3MoYj0EJCMx4fF_NPU/edit · Web: https://film.khaitringuyen.com
 
-## 1. Đích triển khai
-- Repo `https://github.com/trinkse61538/film_project`, nhánh `main`.
-- Sheet `https://docs.google.com/spreadsheets/d/1mDGdBOOjcBm6SF3Q_2aE9GjfV3MoYj0EJCMx4fF_NPU/edit`.
-- URL dự kiến sau khi bật Pages: `https://trinkse61538.github.io/film_project/`. Custom domain chưa cấu hình.
-- Workflow `FilmOS - Crawl and Dashboard`, 07:00 và 17:00 giờ Việt Nam (UTC+7). Lịch GitHub có thể bị trễ; không phải SLA.
+## Cài patch
+Tải ZIP vào Downloads, giải nén, `cd ~/Downloads/filmos_patch_v1.1.0 && bash install.sh`. Installer chỉ thay file khớp v1.0.0 hoặc đã là v1.1, không đụng file khác, không xóa dữ liệu, không commit/push. Nếu có conflict, dừng và báo tên file. Backup ở Downloads. Kiểm tra git status và diff, commit các file patch, push main. Không commit credentials. Push tự chạy sync. Có thể chạy `init` nếu chỉ muốn tạo schema, rồi `enrich` nhiều lần để bổ sung metadata. Không chạy preview sau khi đã có live dashboard vì preview triển khai JSON rỗng.
 
-## 2. Cài trên Mac
-Từ thư mục ZIP đã giải nén, chạy `bash install.sh`. Script kiểm tra Git remote, từ chối ghi đè các file khác nội dung, chỉ copy source, không commit/push. Sau đó chạy `cd ~/Desktop/film_project`, `git add .`, `git commit -m "FilmOS v1.0.0"`, `git push -u origin main`. Nếu repo chưa có clone, script tự clone. Kiểm tra `git status` trước khi commit; tuyệt đối không commit key.
+## Crawler / lịch
+- GitHub Actions vẫn 07:00/17:00 GMT+7; schedule có thể trễ. Sync quét năm trước/hiện tại/kế tiếp; backfill lịch sử theo khoảng năm. `enrich`: tối đa 120 phim chưa có metadata hoặc chưa được cập nhật trong tháng hiện tại, có log; chạy nhiều lượt. `import`: chỉ xử lý dòng đã duyệt. `init`: thêm tab. Không cần đổi secrets/domain. Google Sheets và TMDB token giữ nguyên.
+- 11 tab cũ giữ nguyên header; thêm FILM_METADATA, FIELD_EVIDENCE, SOURCE_IMPORT, FEED_CONFIG. Dữ liệu xuất public chỉ theo allowlist, không xuất config/queue/contact/docs. Không nhập thông tin bí mật vào field được xuất. Source có quyền khai thác và quyền công bố là hai vấn đề khác nhau. `TMDB_ALLOWED`, `PUBLIC_DATA_ALLOWED` chỉ true khi có quyền tương ứng; https://developer.themoviedb.org/docs/faq (thêm logo TMDB được phê duyệt trước khi công bố, notice đã có sẵn).
+- TMDB: runtime, poster, synopsis, trailer YouTube nếu có, dấu hiệu chiếu rạp VN (type 2/3); format_hint theo ngưỡng 40 phút chỉ là gợi ý, không phải xác nhận phim điện ảnh. Không suy năm sản xuất từ ngày phát hành; không dùng doanh thu toàn cầu làm VN. Metadata bổ sung có thể trống.
+- `WIKIDATA_ALLOWED=true` (repository variable, tùy chọn): SPARQL exact TMDB ID P4947, distributor P750, ghi FIELD_EVIDENCE pending; chưa biết lãnh thổ phân phối, cần xác minh rồi mới approve. Không tự merge tên giống nhau. Giới hạn 150 ID/lượt, xoay theo ngày. Endpoint công cộng có thể timeout/rate limit.
+- `RSS_ALLOWED=true` (tùy chọn): nhập FEED_CONFIG feed_id,name,url,enabled=true,notes. Chỉ nhập URL RSS/Atom HTTPS đã được phép thu thập; crawler lấy title/link/date, lưu NEWS pending. Duyệt từng bài và đổi verification_status=public_verified nếu thực sự liên quan và được phép công bố. Không tự suy ra thông tin dự án. Không có feed nào được bật sẵn.
+- BOV_ALLOWED mặc định false. Adapter v1.0 vẫn chỉ thu thập ứng viên metadata vào REVIEW_QUEUE, chưa được kiểm thử live. Không tự crawl doanh thu paywall. BOV, Beta, CGV, Galaxy: dùng export/API có phép hoặc nhập dữ liệu đã xác minh qua SOURCE_IMPORT. Chưa có crawler doanh thu tự động/adapter rạp live. Liên hệ nguồn để xin quyền.
 
-## 3. Bật dashboard
-GitHub > repo film_project > Settings > Pages > Build and deployment > Source > GitHub Actions. Sau đó Actions > FilmOS - Crawl and Dashboard > Run workflow > mode `preview`. Nếu workflow chưa xuất hiện, kiểm tra branch main và file `.github/workflows/film.yml` đã push. Preview không ghi Sheet, không giả dữ liệu. Mở URL Pages sau khi deployment báo success.
+## Nhập nguồn đối chiếu / doanh thu
+Trong SOURCE_IMPORT, giữ header, mỗi dòng import_id duy nhất. Cột approval để `approved` CHỈ khi dữ liệu đã xác minh và được phép công bố. Không dùng các số mẫu làm dữ liệu thật. Tìm film_id từ FILMS. Nếu chỉ nhập title + release_year, workflow trả candidate film_id để bạn xác nhận; điền film_id rồi chạy lại. Không tự ghép khi mơ hồ. Dùng date ISO YYYY-MM-DD dạng text, số VND nguyên không dấu phân cách. Dùng nguồn HTTPS công khai không chứa token.
 
-## 4. Kết nối Google Sheets (bắt buộc để crawl)
-1. Google Cloud Console > tạo/chọn project > bật Google Sheets API và Google Drive API. Tạo service account và JSON key (nếu chính sách tổ chức cho phép).
-2. Share chính Google Sheet với email `client_email` của service account, role Editor. Không cần Publish to web/Anyone with link.
-3. Repo > Settings > Secrets and variables > Actions > Secrets > New repository secret: `GOOGLE_SERVICE_ACCOUNT_JSON` = toàn bộ nội dung JSON. Không đưa file vào repo, không gửi token qua chat.
-4. Chạy workflow mode `init`. Kiểm tra 11 tab và headers; tab cũ không bị sửa hoặc xóa. Header không khớp sẽ dừng thay vì ghi đè. Chỉ chỉnh nội dung sau header; giữ ID duy nhất, cột năm/ngày dạng text ISO YYYY-MM-DD, doanh thu VND dạng số nguyên không có dấu phân cách, không nhập ký hiệu tỷ vào ô số.
+| kind | field | value | as_of | scope | revenue_period |
+|---|---|---|---|---|---|
+| revenue | (trống) | số nguyên VND | ngày số liệu | VN | total |
+| film | production_year | năm sản xuất xác minh | (trống) | | |
+| film | distributor | nhà phát hành đã xác minh | | | |
+| film | release_date_vn | YYYY-MM-DD | | | |
+| film | budget_vnd | số nguyên VND | | | |
+| project | planned_release_date | YYYY-MM-DD | | | |
+| news | (trống) | tiêu đề bài báo | ngày công bố | | |
 
-## 5. Cấu hình nguồn và backfill
-- TMDB: đăng ký API Read Access Token và quyền sử dụng/phát hành metadata phù hợp tại https://developer.themoviedb.org/docs/faq. Tạo repository secret `TMDB_TOKEN`; chỉ khi đã có quyền, tạo repository variable `TMDB_ALLOWED=true`. Crawler discover movie theo quốc gia VN, kiểm tra production_countries VN, lấy metadata/credits. Không đảm bảo đủ phim chiếu rạp; không có dữ liệu năm sản xuất/thu nhập VN thì để trống. `release_year` ưu tiên ngày chiếu rạp VN, nếu thiếu dùng ngày chung. TMDB không có số liệu phòng vé VN chính xác; không dùng revenue toàn cầu thay thế. API attribution: hiển thị tên/notice; trước công bố dữ liệu thật thêm logo được TMDB phê duyệt theo điều khoản.
-- Box Office Vietnam: `BOV_ALLOWED=true` chỉ khi được phép thu thập. Adapter thử nghiệm public HTML kiểm tra robots.txt, ghi ứng viên vào REVIEW_QUEUE, chưa tự hợp nhất và chưa crawl doanh thu. Không vượt paywall. Nếu parser không đọc được, không tạo phim giả. Dữ liệu box office có thể nhập theo export được cấp phép vào BOX_OFFICE: snapshot_id duy nhất, film_id đúng FILMS, as_of ISO, revenue_period `total` hoặc `opening_week`, revenue_vnd số nguyên VND, tickets nếu có, scope `VN`, source_url và captured_at. Giữ mỗi lần chụp một dòng. Ranking lấy total/VN mới nhất từng phim, không cộng dồn snapshots. Mốc doanh thu có thể khác nhau giữa phim.
-- Beta/CGV/Galaxy/Lotte/báo chí: chưa có crawler tự động trong v1.0.0, dùng nhập liệu hoặc export được cấp phép; dự án và talent có trường nhập tay.
-- Backfill: Actions > Run workflow > `backfill` > start_year 2015, end_year 2026; nên chia thành các khoảng 2–3 năm để hạn chế timeout/quota. Mỗi lần tối đa 50 trang/năm, có log khi chạm giới hạn. Sync thường quét năm trước, hiện tại, năm kế tiếp; phim cũ được bổ sung bằng backfill thủ công. Dữ liệu cũ không bị xóa khi API thiếu kết quả.
-- Chỉ khi xác nhận metadata có quyền công khai và không chứa dữ liệu nội bộ, đặt repository variable `PUBLIC_DATA_ALLOWED=true`; workflow export bản JSON allowlist sang Pages artifact. Không cần public Google Sheet. Dashboard mặc định không hiện dữ liệu thật khi chưa bật biến. Không có đăng nhập, nên mọi dữ liệu được xuất có thể tải xuống. Không đưa dữ liệu riêng tư vào các trường được export; DOCUMENTS, NEWS, REVIEW_QUEUE, số điện thoại/email/Zalo/ghi chú talent và nhu cầu vốn/hợp tác không xuất. Các dự án sắp chiếu nhập tay chỉ xuất khi `verification_status=public_verified`. Không để key trong source_url. Nếu tắt biến và deploy lại sẽ dùng JSON rỗng trong repo (không thu hồi được bản đã tải).
+Mỗi dòng cần film_id và source_url. Chạy mode import. `result=applied` nghĩa là đã ghi; `review: ...` cần sửa. Dòng applied không chạy lại; tạo import_id mới nếu sửa. Doanh thu snapshot theo film+source+ngày, không cộng các snapshot; chỉ xếp hạng tổng doanh thu VN. FIELD_EVIDENCE đã approved chỉ điền field thiếu trong JSON/bot, không ghi đè FILMS. Nếu nhiều giá trị xung đột sẽ giữ trống. Có thể duyệt ứng viên Wikidata thủ công bằng status=approved khi đã kiểm chứng. Giai đoạn dự án chưa suy đoán từ tin tức; loại project ở trên chỉ ghi lịch công bố. Các field nội bộ vẫn nhập riêng vào tab cũ.
 
-## 6. Zalo thử nghiệm bằng Apps Script
-Zalo Bot (không phải OA): https://docs.zaloplatforms.com/docs/BOT/create_bot. Google Sheet > Extensions > Apps Script. Copy `apps-script/Code.gs` vào Code.gs, tạo file `Search.gs` và paste tương ứng. Project Settings > Script Properties: `ZALO_BOT_TOKEN` = token, `PUBLIC_DATA_ALLOWED` = `true` chỉ khi quyền công bố đã xác nhận. Run `testBot`, `testQuery`, cấp quyền, rồi `installBot` để tạo trigger mỗi phút. Không cần deploy Web App. Không dùng cùng webhook/long polling khác; nếu đã có webhook, tự xóa cấu hình cũ theo docs trước khi test. Nhắn bot câu hỏi ví dụ `Năm 2025 có bao nhiêu phim?`, `Phim "Địa Đạo"`, `Đạo diễn Trấn Thành`, `Top doanh thu năm 2025`. Rule-based, không có AI API, mỗi câu độc lập. Bot có thể chậm/mất event; Zalo chỉ khuyên polling cho dev, xem https://docs.zaloplatforms.com/docs/BOT/apis/getUpdates. `stopBot` xóa trigger. Chưa test token live. Nếu bot không phản hồi, kiểm tra Apps Script Executions, getMe, webhook, sự kiện và quota. Không log token.
+## Dashboard
+Thêm Chất lượng, Tin tức; click tên phim mở profile poster, synopsis, trailer và evidence. Dữ liệu không xác minh vẫn trống, không dùng số giả. Website không yêu cầu login; JSON public có thể tải xuống. Dữ liệu TMDB có thể thiếu nhiều phim lịch sử và không đồng nhất với phim chiếu rạp. Cần kiểm tra thủ công nguồn, bản quyền và chất lượng trước khi sử dụng doanh nghiệp.
 
-## 7. Kiểm thử local
-`python3 -m http.server 8080 --directory docs` rồi mở http://localhost:8080. `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt && python -m unittest discover -s tests`. `node tests/test_search.js`. Có thể `cp .env.example .env` và tự cấu hình credentials local; `python crawl.py --init-only` tạo tab. Không chạy live nếu chưa có quyền khai thác nguồn. Tất cả dữ liệu kiểm thử là fixture và không xuất ra dashboard.
+## Zalo: cập nhật script thử nghiệm
+Trước hết chạy stopBot trong Apps Script để gỡ trigger 30s mỗi phút (vượt quota). Copy đè TOÀN BỘ Mã.gs/Code.gs từ apps-script/Code.gs và Search.gs tương ứng (không append, tránh trùng hàm). Giữ Script Properties. testBot, testQuery, pollZalo thủ công; gửi tin trong khi poll đang chờ. `installBot` v1.1 chủ động từ chối tạo trigger dài vì quota. Không cần deploy Apps Script. Bot đọc Sheet hiện tại, truy vấn rule-based. Nếu token từng lộ trên ảnh, reset và không chia sẻ lại.
 
-## 8. Database mapping
-FILMS, BOX_OFFICE, UPCOMING_PROJECTS, TALENTS, COMPANIES, FILM_CREDITS, NEWS, DOCUMENTS, SOURCES, CRAWL_LOG, REVIEW_QUEUE. Cột riêng năm sản xuất, phát hành, nguồn, timestamp. Khớp dữ liệu TMDB theo ID; cross-source review thủ công. Những trường nội bộ của file yêu cầu được giữ để nhập tay, không đưa ra website hay bot. Không tự nhập chi phí, số điện thoại hay vốn nếu không có nguồn xác nhận.
+## Webhook Worker (beta, tùy chọn; chưa deploy)
+Không cần VPS. Worker đọc snapshot JSON public dashboard, không đọc trực tiếp Sheet: chậm hơn tới lần sync kế tiếp. Cần Cloudflare account; nếu chưa muốn deploy, vẫn test Apps Script thủ công. Cloudflare Free có hạn mức, không bảo đảm production SLA. Worker chưa có durable idempotency/queue: có thể trùng phản hồi khi Zalo retry; kiểm thử trước khi dùng nhóm lớn.
+1. `cd ~/Desktop/film_project/worker` ; `npx wrangler login`. Sửa PUBLIC_DATA_ALLOWED trong wrangler.toml thành true chỉ khi có phép. `npx wrangler deploy`.
+2. `npx wrangler secret put ZALO_BOT_TOKEN` và `npx wrangler secret put ZALO_WEBHOOK_SECRET` (tự tạo chuỗi ngẫu nhiên 32+ ký tự, ví dụ `openssl rand -hex 32`, không đưa vào Git). Chạy deploy lại nếu cần. Mở URL Worker `/health` kiểm tra.
+3. Trong Apps Script chạy stopBot. Trong Zalo Bot Creator > Thiết lập chung, đặt Webhook URL = URL Worker + `/webhook`, Secret Token = cùng chuỗi vừa lưu. Lưu. Không chạy polling khi webhook đã bật. Gửi tin nhắn mới để test. Worker kiểm tra header X-Bot-Api-Secret-Token theo https://docs.zaloplatforms.com/docs/BOT/apis/setWebhook. Nếu muốn quay về polling, xóa webhook rồi test thủ công. Nếu URL JSON chưa có dữ liệu live, worker trả lỗi, không bịa câu trả lời.
+
+## Kiểm thử
+`python -m unittest discover -s tests`, `node tests/test_search.js`, `node tests/test_worker.mjs`. Kiểm thử fixture/mock, chưa có API credentials hoặc test live. Không sử dụng test data trên Sheet. `python3 -m http.server 8080 --directory docs` để xem preview local. Không cài thêm server hosting.

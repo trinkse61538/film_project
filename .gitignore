@@ -6,3 +6,5 @@ credentials*.json
 __pycache__/
 .venv/
 .DS_Store
+worker/.wrangler/
+worker/.dev.vars*

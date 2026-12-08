@@ -6,6 +6,7 @@ from urllib.robotparser import RobotFileParser
 import requests
 from bs4 import BeautifulSoup
 from store import spreadsheet, init_sheet, read_rows, upsert
+from enrich import metadata, enrich_tmdb, process_imports, wikidata, feeds
 
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def enabled(name): return os.getenv(name,'false').lower()=='true'
@@ -26,7 +27,7 @@ def film_record(d):
     return dict(film_id='tmdb:'+mid,tmdb_id=mid,title=d.get('title') or d.get('original_title',''),original_title=d.get('original_title',''),release_date_world=release,release_date_vn=vn,release_year=(vn or release)[:4],country='; '.join(x['iso_3166_1'] for x in d.get('production_countries',[])),genres='; '.join(x['name'] for x in d.get('genres',[])),director='; '.join(director),cast='; '.join(x['name'] for x in credits.get('cast',[])[:10]),production_companies='; '.join(x['name'] for x in d.get('production_companies',[])),status=d.get('status',''),source_url='https://www.themoviedb.org/movie/'+mid,updated_at=now())
 
 def crawl_tmdb(book, start, end, max_pages, refresh_days):
-    old={r['film_id']:r for r in read_rows(book,'FILMS')}; films=[]; people={}; credits=[]; companies={}; seen=set(); truncated=False
+    old={r['film_id']:r for r in read_rows(book,'FILMS')}; films=[]; people={}; credits=[]; companies={}; meta=[]; seen=set(); truncated=False
     for year in range(start,end+1):
         for page in range(1,max_pages+1):
             data=tmdb('discover/movie',with_origin_country='VN',primary_release_year=year,language='vi-VN',sort_by='primary_release_date.desc',page=page,include_adult='false')
@@ -38,10 +39,10 @@ def crawl_tmdb(book, start, end, max_pages, refresh_days):
                     try:
                         if (datetime.now(timezone.utc)-datetime.fromisoformat(prior['updated_at'])).days < refresh_days: continue
                     except (ValueError, KeyError): pass
-                d=tmdb('movie/'+mid,language='vi-VN',append_to_response='credits,release_dates')
+                d=tmdb('movie/'+mid,language='vi-VN',append_to_response='credits,release_dates,videos')
                 r=film_record(d)
                 if 'VN' not in r['country'].split('; '): continue # uncertain country not silently classified
-                films.append(r)
+                films.append(r); meta.append(metadata(d))
                 entries=[(x,'Diễn viên') for x in d.get('credits',{}).get('cast',[])[:10]]+[(x,x['job']) for x in d.get('credits',{}).get('crew',[]) if x.get('job') in ('Director','Producer','Writer','Screenplay')]
                 for x,role in entries:
                     pid='tmdb-person:'+str(x['id']); url='https://www.themoviedb.org/person/'+str(x['id'])
@@ -50,10 +51,10 @@ def crawl_tmdb(book, start, end, max_pages, refresh_days):
                 for c in d.get('production_companies',[]):
                     cid='tmdb-company:'+str(c['id']); companies[cid]=dict(company_id=cid,name=c['name'],role='Production company',source_url='https://www.themoviedb.org/company/'+str(c['id']),updated_at=now())
                 if len(films)>=40:
-                    upsert(book,'FILMS',films); upsert(book,'TALENTS',list(people.values())); upsert(book,'FILM_CREDITS',credits); upsert(book,'COMPANIES',list(companies.values())); films=[]; people={}; credits=[]; companies={}
+                    upsert(book,'FILM_METADATA',meta); upsert(book,'FILMS',films); upsert(book,'TALENTS',list(people.values())); upsert(book,'FILM_CREDITS',credits); upsert(book,'COMPANIES',list(companies.values())); films=[]; people={}; credits=[]; companies={}; meta=[]
             if page>=data.get('total_pages',0): break
             if page==max_pages: truncated=True
-    upsert(book,'FILMS',films); upsert(book,'TALENTS',list(people.values())); upsert(book,'FILM_CREDITS',credits); upsert(book,'COMPANIES',list(companies.values()))
+    upsert(book,'FILM_METADATA',meta); upsert(book,'FILMS',films); upsert(book,'TALENTS',list(people.values())); upsert(book,'FILM_CREDITS',credits); upsert(book,'COMPANIES',list(companies.values()))
     return len(seen), 'Page limit reached; increase --max-pages' if truncated else 'Discovered IDs (includes existing/skipped); no guarantee of completeness'
 
 BOV='https://v1.boxofficevietnam.com/'
@@ -97,19 +98,24 @@ def crawl_bov(book):
 
 def main():
     y=datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).year
-    p=argparse.ArgumentParser(); p.add_argument('--start',type=int,default=y-1); p.add_argument('--end',type=int,default=y+1); p.add_argument('--max-pages',type=int,default=10); p.add_argument('--refresh-days',type=int,default=1); p.add_argument('--init-only',action='store_true'); a=p.parse_args()
+    p=argparse.ArgumentParser(); p.add_argument('--start',type=int,default=y-1); p.add_argument('--end',type=int,default=y+1); p.add_argument('--max-pages',type=int,default=10); p.add_argument('--refresh-days',type=int,default=1); p.add_argument('--init-only',action='store_true'); p.add_argument('--enrich-only',action='store_true'); p.add_argument('--import-only',action='store_true'); a=p.parse_args()
     b=spreadsheet(); init_sheet(b)
     existing_sources={r['source_id'] for r in read_rows(b,'SOURCES')}
     sources=[dict(source_id='tmdb',name='TMDB',url='https://developer.themoviedb.org/',access_method='API',status='requires_permission',notes='Commercial license/attribution may be required'),dict(source_id='bov',name='Box Office Vietnam',url='https://boxofficevietnam.com/',access_method='Candidate crawler / licensed export',status='requires_permission',notes='No paywall bypass; verify matches'),dict(source_id='beta',name='Beta Cinemas',url='https://www.betacinemas.vn/',access_method='Manual / licensed export',status='planned'),dict(source_id='press',name='Báo chí',url='',access_method='Manual',status='planned')]
+    sources += [dict(source_id='wikidata',name='Wikidata',url='https://www.wikidata.org/',access_method='SPARQL',status='optional',notes='Exact TMDB ID; distributor candidates only'),dict(source_id='rss',name='Approved RSS/Atom',url='',access_method='FEED_CONFIG',status='optional',notes='Titles and links; pending review'),dict(source_id='imports',name='Approved source imports',url='',access_method='SOURCE_IMPORT',status='manual',notes='Explicit source and approval required')]
     upsert(b,'SOURCES',[r for r in sources if r['source_id'] not in existing_sources])
     if a.init_only:return
     failed=False; ran=False
-    for source,flag,func in [('TMDB','TMDB_ALLOWED',lambda:crawl_tmdb(b,a.start,a.end,a.max_pages,a.refresh_days)),('BOV','BOV_ALLOWED',lambda:crawl_bov(b))]:
-        if not enabled(flag):continue
+    jobs=[]
+    if not a.enrich_only and not a.import_only: jobs += [('TMDB','TMDB_ALLOWED',lambda:crawl_tmdb(b,a.start,a.end,a.max_pages,a.refresh_days)),('BOV','BOV_ALLOWED',lambda:crawl_bov(b))]
+    if not a.import_only: jobs += [('TMDB_METADATA','TMDB_ALLOWED',lambda:enrich_tmdb(b,tmdb,limit=120)),('WIKIDATA','WIKIDATA_ALLOWED',lambda:wikidata(b)),('RSS','RSS_ALLOWED',lambda:feeds(b))]
+    jobs += [('SOURCE_IMPORT',None,lambda:process_imports(b))]
+    for source,flag,func in jobs:
+        if flag and not enabled(flag):continue
         ran=True; start=now(); n=''; status='success'; msg=''
         try: n,msg=func()
         except Exception as e: status='failed'; msg=type(e).__name__; failed=True # do not log secrets/URLs with tokens
-        upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=start,finished_at=now(),source=source,status=status,rows_written='',message=f'{msg}; processed={n}')])
+        upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=start,finished_at=now(),source=source,status=status,rows_written='' if source=='TMDB' else n,message=f'{msg}; processed={n}')])
     if not ran: print('No authorized source enabled; schema initialized only.')
     if failed: raise SystemExit(1)
 if __name__=='__main__': main()

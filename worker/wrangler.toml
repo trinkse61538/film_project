@@ -1,0 +1,6 @@
+name = "filmos-zalo"
+main = "index.mjs"
+compatibility_date = "2026-12-08"
+[vars]
+DATABASE_URL = "https://film.khaitringuyen.com/data/database.json"
+PUBLIC_DATA_ALLOWED = "false"

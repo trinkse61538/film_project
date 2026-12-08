@@ -11,3 +11,11 @@ SCHEMA = {
  'CRAWL_LOG': 'run_id started_at finished_at source status rows_written message'.split(),
  'REVIEW_QUEUE': 'review_id source source_record_id title release_date_vn director source_url captured_at status notes'.split(),
 }
+
+# Additive v1.1 schema: existing worksheet headers are unchanged.
+SCHEMA.update({
+ 'FILM_METADATA': 'film_id runtime_minutes poster_path synopsis trailer_url vn_release_type format_hint source_url updated_at'.split(),
+ 'FIELD_EVIDENCE': 'evidence_id film_id field value source_url status captured_at'.split(),
+ 'SOURCE_IMPORT': 'import_id kind film_id title release_year field value as_of scope revenue_period source_url approval result processed_at'.split(),
+ 'FEED_CONFIG': 'feed_id name url enabled notes'.split(),
+})

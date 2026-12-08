@@ -8,7 +8,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [sync, backfill, init, preview]
+        options: [sync, backfill, enrich, import, init, preview]
         default: sync
       start_year:
         type: string
@@ -31,6 +31,8 @@ jobs:
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
       TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
       TMDB_ALLOWED: ${{ vars.TMDB_ALLOWED }}
+      WIKIDATA_ALLOWED: ${{ vars.WIKIDATA_ALLOWED }}
+      RSS_ALLOWED: ${{ vars.RSS_ALLOWED }}
       BOV_ALLOWED: ${{ vars.BOV_ALLOWED }}
       PUBLIC_DATA_ALLOWED: ${{ vars.PUBLIC_DATA_ALLOWED }}
       MODE: ${{ inputs.mode || 'sync' }}
@@ -44,12 +46,15 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests
       - run: node tests/test_search.js
+      - run: node tests/test_worker.mjs
       - name: Sync Google Sheets
         if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.MODE != 'preview'
         shell: bash
         run: |
           case "$MODE" in
             init) python crawl.py --init-only ;;
+            enrich) python crawl.py --enrich-only ;;
+            import) python crawl.py --import-only ;;
             backfill) python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
             *) python crawl.py --max-pages 30 ;;
           esac
