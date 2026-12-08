@@ -40,7 +40,7 @@ export class FilmState {
           else{
             // Persist quota before provider call, even if it fails. Context is not raw chat history.
             await storage.put('chat_quota',{day:d,n:used+1});
-            try{plan=await deepseekPlan(text,context.plan,this.env.DEEPSEEK_API_KEY);log('ai_plan',plan?'valid':'unsupported');}catch(e){reason='AI tạm thời không khả dụng.';log('ai_failed',/^deepseek_http_\d+$/.test(e.message)?e.message:'timeout_or_invalid');}
+            try{plan=await deepseekPlan(text,context?.plan,this.env.DEEPSEEK_API_KEY);log('ai_plan',plan?'valid':'unsupported');}catch(e){reason='AI tạm thời không khả dụng.';log('ai_failed',/^deepseek_http_\d+$/.test(e.message)?e.message:'timeout_or_invalid');}
           }
         }
       }
@@ -59,7 +59,7 @@ export class FilmState {
 }
 export default {async fetch(request,env,ctx){
  const path=new URL(request.url).pathname;
- if(request.method==='GET'&&path==='/health')return reply('FilmOS webhook v1.2.0');
+ if(request.method==='GET'&&path==='/health')return reply('FilmOS webhook v1.2.1');
  if(request.method!=='POST'||path!=='/webhook')return reply('Not found',404);
  if(!env.ZALO_WEBHOOK_SECRET||!env.ZALO_BOT_TOKEN||env.PUBLIC_DATA_ALLOWED!=='true'||!env.FILM_STATE){log('not_configured');return reply('Not configured',503);}
  if(request.headers.get('X-Bot-Api-Secret-Token')!==env.ZALO_WEBHOOK_SECRET){log('forbidden');return reply('Forbidden',403);}
