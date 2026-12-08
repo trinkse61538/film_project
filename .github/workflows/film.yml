@@ -3,12 +3,12 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '0 0,10 * * *'
+    - cron: '0 0,12 * * *'
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [sync, backfill, enrich, import, init, preview]
+        options: [sync, backfill, enrich, coverage, boxoffice_backfill, import, init, preview]
         default: sync
       start_year:
         type: string
@@ -34,6 +34,8 @@ jobs:
       WIKIDATA_ALLOWED: ${{ vars.WIKIDATA_ALLOWED }}
       RSS_ALLOWED: ${{ vars.RSS_ALLOWED }}
       BOV_ALLOWED: ${{ vars.BOV_ALLOWED }}
+      TICKETBOX_ALLOWED: ${{ vars.TICKETBOX_ALLOWED }}
+      DANAFF_ALLOWED: ${{ vars.DANAFF_ALLOWED }}
       PUBLIC_DATA_ALLOWED: ${{ vars.PUBLIC_DATA_ALLOWED }}
       MODE: ${{ inputs.mode || 'sync' }}
       START_YEAR: ${{ inputs.start_year }}
@@ -47,6 +49,7 @@ jobs:
       - run: python -m unittest discover -s tests
       - run: node tests/test_search.js
       - run: node tests/test_worker.mjs
+      - run: node tests/test_filmography.mjs
       - name: Sync Google Sheets
         if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.MODE != 'preview'
         shell: bash
@@ -55,8 +58,14 @@ jobs:
             init) python crawl.py --init-only ;;
             enrich) python crawl.py --enrich-only ;;
             import) python crawl.py --import-only ;;
-            backfill) python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
-            *) python crawl.py --max-pages 30 ;;
+            coverage) python coverage.py --mode coverage ;;
+            boxoffice_backfill) python coverage.py --mode boxoffice_backfill ;;
+            backfill) BOV_ALLOWED=false python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
+            *)
+              if ! BOV_ALLOWED=false python crawl.py --max-pages 30; then
+                echo "::warning::Main crawl had errors; see CRAWL_LOG. Continuing coverage."
+              fi
+              python coverage.py --mode sync ;;
           esac
       - name: Export permitted data
         if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.PUBLIC_DATA_ALLOWED == 'true' && env.MODE != 'preview'

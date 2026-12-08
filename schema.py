@@ -19,3 +19,8 @@ SCHEMA.update({
  'SOURCE_IMPORT': 'import_id kind film_id title release_year field value as_of scope revenue_period source_url approval result processed_at'.split(),
  'FEED_CONFIG': 'feed_id name url enabled notes'.split(),
 })
+
+SCHEMA.update({
+ 'PERSON_TRACK': 'person_id name enabled checked_at notes'.split(),
+ 'MARKET_EVENTS': 'event_id title start_date source_url captured_at'.split(),
+})
