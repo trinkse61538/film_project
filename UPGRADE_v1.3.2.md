@@ -1,0 +1,4 @@
+# FilmOS v1.3.2 — Sheets quota hotfix
+Fix for run #20 (HTTP 429 Read requests per minute per user). Adds a 1.5-second minimum interval between request starts per client and bounded backoff for explicit HTTP 429. Caches worksheet handles, not values. No retry on ambiguous 5xx writes. No change to crawler permissions, database schema, schedule, Worker, or secrets.
+
+Install with bash install.sh, then commit only store.py, tests/test_store_quota.py and this file. Push main and check Actions. Tests use fake clocks and mock HTTP; live API not tested. Rate limiting is per process, so external parallel requests may still hit quotas. Existing 07:00/19:00 schedule is unchanged. BOV_ALLOWED was false in run #20; revenue remains disabled unless authorized and enabled. Do not rerun old run #20, which uses old source.
