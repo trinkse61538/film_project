@@ -1,7 +1,7 @@
 """Recover missing revenue using stored evidence, dated public detail pages and TMDB.
 No fuzzy automatic merge, no fabricated dates, no overwrite of existing revenue.
 """
-import argparse, os, re, uuid
+import argparse, os, re, uuid, json
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
 import requests
@@ -191,11 +191,27 @@ def recovery_evidence(r,f,reason,stamp):
     # Existing evidence IDs preserved; previously approved/rejected rows are never changed.
     return {**r,'evidence_id':r.get('evidence_id') or 'multi:'+key(r['source'],r['source_url'],m.norm(r['title']),r.get('as_of',''),r.get('revenue_vnd','')),'film_id':f['film_id'] if f else r.get('film_id',''),'status':'verified' if f and r.get('as_of') else 'review','reason':reason,'scope':'VN','revenue_period':'total','captured_at':stamp}
 
+def conflict_counts(evidence,latest):
+    """Diagnostic only: same-date disagreement vs differing observation dates.
+    Never select the largest figure or change previously recorded revenue.
+    """
+    from collections import Counter
+    byid={r['film_id']:r for r in latest};groups=set();out=Counter()
+    for r in evidence:
+        f=byid.get(r.get('film_id'));d=m.parse_date(r.get('as_of',''));n=str(r.get('revenue_vnd',''))
+        if not f or r.get('status') not in ('verified','approved','review') or not enabled_evidence(r):continue
+        if r.get('scope')!='VN' or r.get('revenue_period')!='total' or not d or d>date.today().isoformat() or not n.isdigit() or not 0<int(n)<10**13:continue
+        if r.get('source_url')==f.get('source_url') or int(n)==int(f['revenue_vnd']):continue
+        kind='same_date_disagreement' if d==f.get('as_of') else 'different_date_difference'
+        groups.add((r['film_id'],kind))
+    for fid,kind in groups:out[kind]+=1
+    return out
+
 def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
     stamp=(clock or datetime.now(timezone.utc)).isoformat(timespec='seconds'); now=datetime.fromisoformat(stamp);today=now.date().isoformat()
     films={r['film_id']:r for r in read_rows(book,'FILMS')};old=read_rows(book,'BOX_OFFICE');known={r['film_id'] for r in latest_rows(old)}
     prior={r['evidence_id']:r for r in read_rows(book,'REVENUE_EVIDENCE')};state={r['state_id']:r for r in read_rows(book,'REVENUE_DISCOVERY_STATE')};logs=[];updates=[];changed={};errors=0;new_films=0;lookups=0;dtp_count=0;dtp_dated=0;queue_reopened=0;local_added=0
-    def log(source,status,msg,n=0):logs.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=m.now(),source=source+'_146',status=status,rows_written=str(n),message=msg))
+    def log(source,status,msg,n=0):logs.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=m.now(),source=source+'_147',status=status,rows_written=str(n),message=msg))
     def get(s):return fetchers[s] if fetchers is not None else m.Fetcher(s,limit=32)
     def defer(k,u,result,days=2):updates.append(dict(state_id=k,url=u,updated_at=stamp,next_due=(now+timedelta(days=days)).isoformat(timespec='seconds'),result=result))
     discovery_rows=read_rows(book,'FILM_DISCOVERY');discovery_ids={r['discovery_id'] for r in discovery_rows};rejected_urls={r.get('source_url') for r in discovery_rows if r.get('status')=='rejected'}
@@ -220,7 +236,9 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
                 for _,__,___,u,h,k in jobs:
                     attempted+=1
                     try:
-                        rows,reason=gap.detail(fetch(u),u,h);parsed+=bool(rows)
+                        body=fetch(u);rows,reason=gap.detail(body,u,h);parsed+=bool(rows)
+                        if not rows:
+                            print('DTP_HTML_147',urlparse(u).path,reason,json.dumps(gap.diagnostics(body,u),ensure_ascii=False),flush=True)
                         if rows:
                             r=rows[0];dtp_dated+=1
                             if not eligible(r,start,end):reason='outside_requested_year'
@@ -241,9 +259,9 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
                         dtp_stats[reason]+=1
                         defer(k,u,reason,0 if reason=='outside_requested_year' else (30 if reason in ('matched','existing_evidence_preserved') else 7))
                         if rows:updates[-1]['offset']=str(year(rows[0]) or '')
-                        print('DTP_DETAIL_146 page',urlparse(u).path,reason,flush=True)
+                        print('DTP_DETAIL_147 page',urlparse(u).path,reason,flush=True)
                     except m.PageError as e:
-                        errors+=1;reason=str(e);dtp_stats['page_error']+=1;defer(k,u,reason,7);print('DTP_DETAIL_146 page',urlparse(u).path,reason,flush=True)
+                        errors+=1;reason=str(e);dtp_stats['page_error']+=1;defer(k,u,reason,7);print('DTP_DETAIL_147 page',urlparse(u).path,reason,flush=True)
         except (m.SourceStop,m.PageError,requests.RequestException) as e:
             errors+=1;stop=str(e);defer(stop_key,m.DTP,stop,1);log('DTP_STOP','partial',stop)
         log('DTP_DETAIL','partial' if stop or not parsed else 'success',f'links={len(links)}; rankings={dtp_count}; attempted={attempted}; dated={dtp_dated}; '+ '; '.join(f'{k}={v}' for k,v in sorted(dtp_stats.items()))+(f'; stop={stop}' if stop else ''),dtp_dated)
@@ -330,7 +348,9 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
             if len(reopen)>=30:break
         upsert(book,'BOX_OFFICE_QUEUE',reopen);queue_reopened=len(reopen)
     upsert(book,'REVENUE_DISCOVERY_STATE',updates)
-    log('REVENUE_RECOVERY','partial' if errors else 'success',f'range={start}-{end}; reviewed={len(candidates)}; recovered={sum(r.get('status')=='verified' for r in changed.values())}; evidence_written={len(changed)}; new_tmdb={new_films}; new_local={local_added}; tmdb_lookups={lookups}; dtp_rankings={dtp_count}; dtp_dated={dtp_dated}; bov_reopened={queue_reopened}; new_films={len(snapshots)}; latest={len(latest)}; errors={errors}',len(snapshots))
+    discrepancies=conflict_counts(merged.values(),latest)
+    log('REVENUE_CONFLICT','success',f"same_date_disagreement={discrepancies['same_date_disagreement']}; different_date_difference={discrepancies['different_date_difference']}; diagnostic only")
+    log('REVENUE_RECOVERY','partial' if errors or (m.enabled('DOANHTHUPHIM') and not dtp_dated) else 'success',f'range={start}-{end}; reviewed={len(candidates)}; recovered={sum(r.get('status')=='verified' for r in changed.values())}; evidence_written={len(changed)}; new_tmdb={new_films}; new_local={local_added}; tmdb_lookups={lookups}; dtp_rankings={dtp_count}; dtp_dated={dtp_dated}; bov_reopened={queue_reopened}; new_films={len(snapshots)}; latest={len(latest)}; errors={errors}',len(snapshots))
     upsert(book,'CRAWL_LOG',logs)
     for r in logs:print(r['source'],r['status'],r['message'])
     return len(snapshots)

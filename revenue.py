@@ -38,15 +38,20 @@ def archive_links(html,base):
 
 def slug(v):return norm(v).replace(' ','-')
 def slug_index(films):
+    from revenue_recovery import ALIASES
     out={}
     for f in films:
         if 'VN' not in parts(f.get('country')):continue
-        for t in titles(f):
+        y=release_year(f);ts=titles(f)
+        variants=ts|{a for (ay,a),target in ALIASES.items() if ay==y and (target in ts or a in ts)}|{target for (ay,a),target in ALIASES.items() if ay==y and a in ts}
+        for t in variants:
             k=slug(t)
-            if k:out.setdefault(k,set()).add(f['film_id'])
+            if k:
+                out.setdefault(k,set()).add(f['film_id'])
+                if y:out.setdefault(k+'-'+str(y),set()).add(f['film_id'])
     return out
 
-def candidate_ids(u,index):return index.get(urlparse(u).path.rstrip('/').rsplit('/',1)[-1],set())
+def candidate_ids(u,index):return index.get(slug(urlparse(u).path.rstrip('/').rsplit('/',1)[-1]),set())
 
 def match_verified(r,films):
     # Same catalogue, not a fuzzy-title-only match. Multi-director sets allowed.
