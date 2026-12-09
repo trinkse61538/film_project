@@ -32,6 +32,26 @@ def valid_url(s,u):
     p=urlparse(u)
     if s=='MOJO':return p.scheme=='https' and p.netloc in HOSTS['MOJO'] and bool(re.fullmatch(r'/year/(?:19|20)\d{2}/',p.path)) and p.query=='area=VN' and not p.fragment
     return s in HOSTS and p.scheme=='https' and p.netloc in HOSTS[s] and not p.fragment and not p.query and not re.search(r'/(?:login|signin|register|account|dang-nhap)(?:/|$)',p.path,re.I)
+# DTP serves UTF-8 HTML even when the HTTP charset is missing or misleading.
+# Decode original bytes, never re-encode requests.Response.text.
+_DTP_MOJIBAKE = re.compile(r'(?:Ã|Â|Ä|Æ)[\u0080-\u00bf]|á[º»][\u0080-\u00bf]')
+
+def decode_dtp_html(response):
+    try:
+        html = response.content.decode('utf-8-sig', errors='strict')
+    except UnicodeDecodeError as exc:
+        raise PageError('dtp_invalid_utf8') from exc
+    # Detect source-side double encoding in headings without guessing repairs.
+    head = BeautifulSoup(html, 'html.parser')
+    labels = [x.get_text(' ', strip=True) for x in head.select('title,h1')[:8]]
+    labels += [x.get('content', '') for x in head.select('meta[property="og:title"]')[:2]]
+    if any(_DTP_MOJIBAKE.search(v) or '\ufffd' in v for v in labels):
+        raise PageError('dtp_mojibake_after_utf8')
+    print('DTP_ENCODING_148', urlparse(response.url or '').path,
+          'requests_encoding='+str(response.encoding), 'decoded=utf-8',
+          'bytes='+str(len(response.content)), flush=True)
+    return html
+
 class Fetcher:
     def __init__(self,source,limit=45):
         self.source=source;self.limit=limit;self.calls=0;self.last=0;self.robots={};self.session=requests.Session();self.session.headers['User-Agent']=AGENT
@@ -60,7 +80,7 @@ class Fetcher:
                 u=urljoin(u,r.headers['Location']);continue
             if r.status_code!=200:raise PageError('HTTP '+str(r.status_code))
             if 'html' not in r.headers.get('Content-Type','').lower():raise PageError('not HTML')
-            return r.text
+            return decode_dtp_html(r) if self.source == 'DOANHTHUPHIM' else r.text
         raise PageError('redirect limit')
 
 def soup_of(html):

@@ -239,12 +239,16 @@ def select(links,films,known,state,start,end,stamp,limit):
     stats=Counter();jobs=[]
     resettable={'heading_slug_unconfirmed','no_profile_heading','no_dated_milestone','heading_conflict','missing_release_year'}
     for u,h in links.items():
-        k='gap147-dtp:'+key(u);old=state.get('recovery-dtp:'+key(u),{});prev=state.get('gap-dtp:'+key(u),{});current=state.get(k,{})
-        st=current or prev
-        # New parser gets exactly one retry for old parser failures, not access errors.
-        reopen=not current and prev.get('result') in resettable
+        suffix=key(u);k='gap148-dtp:'+suffix
+        old=state.get('recovery-dtp:'+suffix,{})
+        prev=state.get('gap-dtp:'+suffix,{})
+        prev147=state.get('gap147-dtp:'+suffix,{})
+        current=state.get(k,{})
+        st=current or prev147 or prev
+        # One retry per URL for a previous parser failure; retain all access cooldowns.
+        reopen=not current and (prev147 or prev).get('result') in resettable
         access_block=lambda v:any(x in str(v.get('result','')).lower() for x in ('403','429','404','401','451','robots')) and v.get('next_due','')>stamp
-        if access_block(old) or access_block(prev) or access_block(current) or (st.get('next_due','')>stamp and not reopen):stats['cooldown']+=1;continue
+        if any(access_block(v) for v in (old,prev,prev147,current)) or (st.get('next_due','')>stamp and not reopen):stats['cooldown']+=1;continue
         hy=year(h) or (int(st['offset']) if str(st.get('offset','')).isdigit() and 1900<=int(st['offset'])<=2100 else 0)
         t=canonical(h.get('title'),hy) if hy else norm(h.get('title'))
         hits={f['film_id']:f for name in (t,slug(u)) if name for f in ix.get(name,[])}

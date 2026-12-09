@@ -211,7 +211,7 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
     stamp=(clock or datetime.now(timezone.utc)).isoformat(timespec='seconds'); now=datetime.fromisoformat(stamp);today=now.date().isoformat()
     films={r['film_id']:r for r in read_rows(book,'FILMS')};old=read_rows(book,'BOX_OFFICE');known={r['film_id'] for r in latest_rows(old)}
     prior={r['evidence_id']:r for r in read_rows(book,'REVENUE_EVIDENCE')};state={r['state_id']:r for r in read_rows(book,'REVENUE_DISCOVERY_STATE')};logs=[];updates=[];changed={};errors=0;new_films=0;lookups=0;dtp_count=0;dtp_dated=0;queue_reopened=0;local_added=0
-    def log(source,status,msg,n=0):logs.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=m.now(),source=source+'_147',status=status,rows_written=str(n),message=msg))
+    def log(source,status,msg,n=0):logs.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=m.now(),source=source+'_148',status=status,rows_written=str(n),message=msg))
     def get(s):return fetchers[s] if fetchers is not None else m.Fetcher(s,limit=32)
     def defer(k,u,result,days=2):updates.append(dict(state_id=k,url=u,updated_at=stamp,next_due=(now+timedelta(days=days)).isoformat(timespec='seconds'),result=result))
     discovery_rows=read_rows(book,'FILM_DISCOVERY');discovery_ids={r['discovery_id'] for r in discovery_rows};rejected_urls={r.get('source_url') for r in discovery_rows if r.get('status')=='rejected'}
@@ -238,7 +238,7 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
                     try:
                         body=fetch(u);rows,reason=gap.detail(body,u,h);parsed+=bool(rows)
                         if not rows:
-                            print('DTP_HTML_147',urlparse(u).path,reason,json.dumps(gap.diagnostics(body,u),ensure_ascii=False),flush=True)
+                            print('DTP_HTML_148',urlparse(u).path,reason,json.dumps(gap.diagnostics(body,u),ensure_ascii=False),flush=True)
                         if rows:
                             r=rows[0];dtp_dated+=1
                             if not eligible(r,start,end):reason='outside_requested_year'
@@ -259,9 +259,9 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
                         dtp_stats[reason]+=1
                         defer(k,u,reason,0 if reason=='outside_requested_year' else (30 if reason in ('matched','existing_evidence_preserved') else 7))
                         if rows:updates[-1]['offset']=str(year(rows[0]) or '')
-                        print('DTP_DETAIL_147 page',urlparse(u).path,reason,flush=True)
+                        print('DTP_DETAIL_148 page',urlparse(u).path,reason,flush=True)
                     except m.PageError as e:
-                        errors+=1;reason=str(e);dtp_stats['page_error']+=1;defer(k,u,reason,7);print('DTP_DETAIL_147 page',urlparse(u).path,reason,flush=True)
+                        errors+=1;reason=str(e);dtp_stats['page_error']+=1;defer(k,u,reason,7);print('DTP_DETAIL_148 page',urlparse(u).path,reason,flush=True)
         except (m.SourceStop,m.PageError,requests.RequestException) as e:
             errors+=1;stop=str(e);defer(stop_key,m.DTP,stop,1);log('DTP_STOP','partial',stop)
         log('DTP_DETAIL','partial' if stop or not parsed else 'success',f'links={len(links)}; rankings={dtp_count}; attempted={attempted}; dated={dtp_dated}; '+ '; '.join(f'{k}={v}' for k,v in sorted(dtp_stats.items()))+(f'; stop={stop}' if stop else ''),dtp_dated)
