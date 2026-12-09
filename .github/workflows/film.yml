@@ -9,7 +9,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_live, import, init, preview]
+        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_live, import, init, preview]
         default: sync
       start_year:
         type: string
@@ -45,6 +45,7 @@ jobs:
       PRESS_REVENUE_ALLOWED: ${{ vars.PRESS_REVENUE_ALLOWED }}
       DANTRI_REVENUE_ALLOWED: ${{ vars.DANTRI_REVENUE_ALLOWED }}
       TIENPHONG_REVENUE_ALLOWED: ${{ vars.TIENPHONG_REVENUE_ALLOWED }}
+      MOJO_ALLOWED: ${{ vars.MOJO_ALLOWED }}
       MOVEEK_ALLOWED: ${{ vars.MOVEEK_ALLOWED }}
       GALAXY_DISCOVERY_ALLOWED: ${{ vars.GALAXY_DISCOVERY_ALLOWED }}
       MODE: ${{ inputs.mode || (github.event.schedule == '0 4,8,16 * * *' && 'film_discovery') || 'sync' }}
@@ -58,6 +59,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests
         env:
+          MOJO_ALLOWED: "false"
           DANTRI_REVENUE_ALLOWED: "false"
           TIENPHONG_REVENUE_ALLOWED: "false"
       - run: node tests/test_search.js
@@ -84,7 +86,8 @@ jobs:
             boxoffice_backfill) python revenue.py --historical --start "$START_YEAR" --end "$END_YEAR" ;;
             revenue_discovery) python multi_revenue.py --mode discovery --start "$START_YEAR" --end "$END_YEAR" ;;
             revenue_reconcile) python multi_revenue.py --mode reconcile --start "$START_YEAR" --end "$END_YEAR" ;;
-            revenue_live) python revenue.py && python multi_revenue.py --mode live ;;
+            revenue_recovery) python revenue_recovery.py --start "$START_YEAR" --end "$END_YEAR" ;;
+            revenue_live) python revenue_recovery.py --limit 8 && python revenue.py && python multi_revenue.py --mode live ;;
             backfill) BOV_ALLOWED=false python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
             *)
               if ! BOV_ALLOWED=false python crawl.py --max-pages 30; then
@@ -94,6 +97,7 @@ jobs:
                 echo "::warning::Coverage had errors; continuing revenue sync."
               fi
               python film_discovery.py
+              python revenue_recovery.py --limit 8
               python revenue.py && python multi_revenue.py --mode live ;;
           esac
       - name: Export permitted data

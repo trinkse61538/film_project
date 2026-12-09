@@ -22,14 +22,16 @@ CINE_DIRECT={2025:{CINE+'/movies/profit/Mang-Me-Di-Bo-2025.htm':'Mang Mẹ Đi B
 PRESS='https://vietnamnet.vn/10-phim-viet-lo-nang-nhat-2024-canh-nong-khong-cuu-noi-doanh-thu-cham-day-2355405.html'
 AGENT='FilmOS/1.4.2 (https://film.khaitringuyen.com; public film data research)'
 FLAGS={'CINEMATONE':'CINEMATONE_ALLOWED','DOANHTHUPHIM':'DOANHTHUPHIM_ALLOWED','PRESS':'PRESS_REVENUE_ALLOWED','DANTRI':'DANTRI_REVENUE_ALLOWED','TIENPHONG':'TIENPHONG_REVENUE_ALLOWED'}
-HOSTS={'CINEMATONE':{'cinematone.info','www.cinematone.info'},'DOANHTHUPHIM':{'doanhthuphim.vn','www.doanhthuphim.vn'},'PRESS':{'vietnamnet.vn','www.vietnamnet.vn'},'DANTRI':{'dantri.com.vn','www.dantri.com.vn'},'TIENPHONG':{'tienphong.vn','www.tienphong.vn'}}
+HOSTS={'CINEMATONE':{'cinematone.info','www.cinematone.info'},'DOANHTHUPHIM':{'doanhthuphim.vn','www.doanhthuphim.vn'},'PRESS':{'vietnamnet.vn','www.vietnamnet.vn'},'DANTRI':{'dantri.com.vn','www.dantri.com.vn'},'TIENPHONG':{'tienphong.vn','www.tienphong.vn'},'MOJO':{'www.boxofficemojo.com','boxofficemojo.com'}}
 class SourceStop(RuntimeError):pass
 class PageError(RuntimeError):pass
 
 def now():return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def enabled(s):return s in FLAGS and os.getenv(FLAGS[s],'').lower()=='true'
 def valid_url(s,u):
-    p=urlparse(u);return s in HOSTS and p.scheme=='https' and p.netloc in HOSTS[s] and not p.fragment and not p.query and not re.search(r'/(?:login|signin|register|account|dang-nhap)(?:/|$)',p.path,re.I)
+    p=urlparse(u)
+    if s=='MOJO':return p.scheme=='https' and p.netloc in HOSTS['MOJO'] and bool(re.fullmatch(r'/year/(?:19|20)\d{2}/',p.path)) and p.query=='area=VN' and not p.fragment
+    return s in HOSTS and p.scheme=='https' and p.netloc in HOSTS[s] and not p.fragment and not p.query and not re.search(r'/(?:login|signin|register|account|dang-nhap)(?:/|$)',p.path,re.I)
 class Fetcher:
     def __init__(self,source,limit=45):
         self.source=source;self.limit=limit;self.calls=0;self.last=0;self.robots={};self.session=requests.Session();self.session.headers['User-Agent']=AGENT
@@ -134,16 +136,9 @@ def parse_cine(html,url):
     return sorted(out,key=lambda r:r['as_of'])[-1:]
 
 def parse_dtp(html,url=DTP):
-    s=soup_of(html);flat=' '.join(s.stripped_strings);out=[]
-    # Parse one ranked card at a time: adjacent HTML nodes may omit whitespace.
-    # Undated rankings never become published revenue without a dated review.
-    pat=r'^\s*((?:19|20)\d{2})\s*(.{1,180}?)\s*ĐD:\s*(.{1,100}?)\s*(?:(hơn|gần|khoảng)\s+)?(\d+(?:[,.]\d+)?)\s*(tỷ|triệu)\s*đồng\s*Chi\s*tiết'
-    for card in re.split(r'#\s*\d+\s*',flat)[1:]:
-        m=re.search(pat,card,re.I)
-        if not m:continue
-        y,title,director,qual,n,unit=m.groups();amount=vn_amount(n+' '+unit)
-        if amount and title.strip() and director.strip():out.append(dict(title=title.strip(),release_year=y,director=director.strip(),as_of='',revenue_vnd=str(amount),original_value=' '.join(x for x in (qual,n,unit) if x),currency='VND',source_url=url,source='DOANHTHUPHIM',method='undated ranking; manual date/scope review'))
-    return out
+    # Import lazily to avoid a module cycle; rankings stay undated review candidates.
+    from revenue_recovery import parse_rankings
+    return parse_rankings(html,url)
 
 PRESS_TITLES={'biet doi hot girl','doa hoa mong manh','domino loi thoat cuoi cung','cu li khong bao gio khoc','tra','an mang lau 4','sang den','b4s truoc gio yeu','mong vuot','mua he dep nhat'}
 def parse_press(html,url=PRESS):

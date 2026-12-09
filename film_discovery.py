@@ -42,6 +42,17 @@ def list_links(source,html,url,year):
         if not detail_url(source,u) or len(n)<2 or len(t)>180 or n.startswith('phim viet') or not re.search('[a-z]',n):continue
         if source=='CINEMATONE' and u not in cine_labels:continue
         out[u]=t
+    # Alternate public calendar markup uses ordinary links beside dd/mm labels.
+    # Only on a confirmed Vietnamese annual list; no generic sidebar discovery.
+    if not out and source=='MOVEEK':
+        for a in s.select('a[href]'):
+            u=urljoin(url,a['href']);t=a.get_text(' ',strip=True)
+            if not detail_url(source,u) or not 2<=len(t)<=180 or not re.search('[a-z]',norm(t)):continue
+            parent=a.parent.get_text(' ',strip=True) if a.parent else ''
+            grand=a.parent.parent.get_text(' ',strip=True) if a.parent and a.parent.parent else ''
+            if not any(len(v)<350 and re.search(r'(?<!\d)\d{1,2}/\d{1,2}(?!\d)',v) for v in (parent,grand)):continue
+            t=re.sub(r'^\s*\d{1,2}/\d{1,2}\s*','',t).strip()
+            if t and not norm(t).startswith('phim viet'):out[u]=t
     if not out:raise PageError('VN list no supported movie links')
     return out
 
