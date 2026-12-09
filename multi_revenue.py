@@ -20,7 +20,7 @@ DANTRI='https://dantri.com.vn/giai-tri/dien-anh-viet-2025-cu-no-3000-ty-dong-va-
 TIENPHONG='https://tienphong.vn/50-phim-viet-chen-chan-ra-rap-29-phim-nga-ngua-va-lo-nang-post1901403.tpo'
 CINE_DIRECT={2025:{CINE+'/movies/profit/Mang-Me-Di-Bo-2025.htm':'Mang Mẹ Đi Bỏ',CINE+'/movies/profit/Mua-Do-2025.htm':'Mưa Đỏ',CINE+'/movies/profit/Truy-Tim-Long-Dien-Huong.htm':'Truy Tìm Long Diên Hương'},2026:{CINE+'/movies/profit/Miss-Phantom.htm':'Bóng Ma Nhà Hát'}}
 PRESS='https://vietnamnet.vn/10-phim-viet-lo-nang-nhat-2024-canh-nong-khong-cuu-noi-doanh-thu-cham-day-2355405.html'
-AGENT='FilmOS/1.4.2 (https://film.khaitringuyen.com; public film data research)'
+AGENT='FilmOS/1.4.6 (https://film.khaitringuyen.com; public film data research)'
 FLAGS={'CINEMATONE':'CINEMATONE_ALLOWED','DOANHTHUPHIM':'DOANHTHUPHIM_ALLOWED','PRESS':'PRESS_REVENUE_ALLOWED','DANTRI':'DANTRI_REVENUE_ALLOWED','TIENPHONG':'TIENPHONG_REVENUE_ALLOWED'}
 HOSTS={'CINEMATONE':{'cinematone.info','www.cinematone.info'},'DOANHTHUPHIM':{'doanhthuphim.vn','www.doanhthuphim.vn'},'PRESS':{'vietnamnet.vn','www.vietnamnet.vn'},'DANTRI':{'dantri.com.vn','www.dantri.com.vn'},'TIENPHONG':{'tienphong.vn','www.tienphong.vn'},'MOJO':{'www.boxofficemojo.com','boxofficemojo.com'}}
 class SourceStop(RuntimeError):pass
@@ -137,8 +137,10 @@ def parse_cine(html,url):
 
 def parse_dtp(html,url=DTP):
     # Import lazily to avoid a module cycle; rankings stay undated review candidates.
-    from revenue_recovery import parse_rankings
-    return parse_rankings(html,url)
+    from revenue_gap import directory
+    links,rankings=directory(html,url)
+    by_title={(norm(r['title']),r['release_year']):r for r in links.values() if r.get('revenue_vnd')}
+    return [{**r,**by_title.get((norm(r['title']),r['release_year']),{'source_url':url}),'source':'DOANHTHUPHIM','currency':'VND','as_of':'','method':'undated ranking; review only'} for r in rankings]
 
 PRESS_TITLES={'biet doi hot girl','doa hoa mong manh','domino loi thoat cuoi cung','cu li khong bao gio khoc','tra','an mang lau 4','sang den','b4s truoc gio yeu','mong vuot','mua he dep nhat'}
 def parse_press(html,url=PRESS):
@@ -284,13 +286,13 @@ def run(book,start,end,mode='discovery',fetchers=None):
         if not enabled(source):log(source,'skipped','source not enabled; permission required')
     fresh=[evidence(r,films,stamp) for r in candidates if start<=int(r.get('release_year','0'))<=end or (r.get('release_date_vn','')[:4].isdigit() and start<=int(r['release_date_vn'][:4])<=end)];prev={r['evidence_id']:r for r in prior};merged={**prev}
     for r in fresh:
-        if prev.get(r['evidence_id'],{}).get('status') in ('approved','rejected'):continue
+        if prev.get(r['evidence_id'],{}).get('status') in ('approved','rejected','verified'):continue
         merged[r['evidence_id']]=r
     # Reevaluate unmatched candidates without requiring a fresh fetch, preserve explicit reviewer decisions.
     if mode in ('reconcile','discovery','live'):
         fresh_ids={x['evidence_id'] for x in fresh}
         for k,r in prev.items():
-            if k not in fresh_ids and r.get('status')=='review' and r.get('source') in FLAGS and enabled(r['source']) and (start<=int(r.get('release_year') or 0)<=end or (r.get('release_date_vn','')[:4].isdigit() and start<=int(r['release_date_vn'][:4])<=end)):merged[k]=evidence(r,films,stamp)
+            if k not in fresh_ids and r.get('status')=='review' and r.get('source') in ('CINEMATONE','PRESS','DANTRI','TIENPHONG') and r.get('scope')=='VN' and r.get('revenue_period')=='total' and enabled(r['source']) and (start<=int(r.get('release_year') or 0)<=end or (r.get('release_date_vn','')[:4].isdigit() and start<=int(r['release_date_vn'][:4])<=end)):merged[k]=evidence(r,films,stamp)
     changes=[r for k,r in merged.items() if r!=prev.get(k)];upsert(book,'REVENUE_EVIDENCE',changes)
     snapshots=publish_candidates(list(merged.values()),pool,old);upsert(book,'BOX_OFFICE',snapshots);latest=latest_rows(old+snapshots);upsert(book,'BOX_OFFICE_LATEST',latest)
     log('MULTI_REVENUE','success' if snapshots or not any(s['status']=='partial' for s in stats) else 'partial',f'range={start}-{end}; mode={mode}; candidates={len(fresh)}; new_films={len(snapshots)}; latest={len(latest)}',len(snapshots));upsert(book,'CRAWL_LOG',stats)

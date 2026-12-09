@@ -195,42 +195,58 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
     stamp=(clock or datetime.now(timezone.utc)).isoformat(timespec='seconds'); now=datetime.fromisoformat(stamp);today=now.date().isoformat()
     films={r['film_id']:r for r in read_rows(book,'FILMS')};old=read_rows(book,'BOX_OFFICE');known={r['film_id'] for r in latest_rows(old)}
     prior={r['evidence_id']:r for r in read_rows(book,'REVENUE_EVIDENCE')};state={r['state_id']:r for r in read_rows(book,'REVENUE_DISCOVERY_STATE')};logs=[];updates=[];changed={};errors=0;new_films=0;lookups=0;dtp_count=0;dtp_dated=0;queue_reopened=0;local_added=0
-    def log(source,status,msg,n=0):logs.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=m.now(),source=source+'_145',status=status,rows_written=str(n),message=msg))
+    def log(source,status,msg,n=0):logs.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=m.now(),source=source+'_146',status=status,rows_written=str(n),message=msg))
     def get(s):return fetchers[s] if fetchers is not None else m.Fetcher(s,limit=32)
     def defer(k,u,result,days=2):updates.append(dict(state_id=k,url=u,updated_at=stamp,next_due=(now+timedelta(days=days)).isoformat(timespec='seconds'),result=result))
     discovery_rows=read_rows(book,'FILM_DISCOVERY');discovery_ids={r['discovery_id'] for r in discovery_rows};rejected_urls={r.get('source_url') for r in discovery_rows if r.get('status')=='rejected'}
     proofs=[r for r in discovery_rows if r.get('status')!='rejected' and r.get('country')=='VN' and r.get('release_date_vn') and r.get('source') in discovery.FLAGS and discovery.enabled(r['source'])]
-    # Fetch permitted public ranking once; dated detail links are prioritized for missing IDs.
+    # Detail-first: a missing year/director in the directory cannot prevent a detail fetch.
     if m.enabled('DOANHTHUPHIM'):
+        import revenue_gap as gap
+        from collections import Counter
+        dtp_stats=Counter();links={};attempted=0;parsed=0;stop='';stop_key='gap-dtp:source-cooldown'
         try:
-            fetch=get('DOANHTHUPHIM');body=fetch(m.DTP);links=dtp_links(body);ranking=parse_rankings(body)
-            proofs.extend(ranking);dtp_count=len(ranking)
-            # A verified known public URL is a seed, not a fabricated amount/date.
-            for title,u in DTP_SEEDS.items():
-                if u not in links:
-                    hint=next((r for r in ranking if norm(r['title'])==norm(title)),DTP_SEED_HINTS.get(title))
-                    if hint:links[u]={**hint,'source_url':u}
-            jobs=[]
-            for u,h in links.items():
-                y=year(h);t=canonical(h.get('title'),y)
-                if not start<=y<=end or not t:continue
-                matches=[f for f in films.values() if year(f)==y and t in nset(f,y) and 'VN' in parts(f.get('country'))]
-                if any(f['film_id'] in known for f in matches):continue
-                if len(matches)!=1 or not dirs(h.get('director'))&dirs(matches[0].get('director')):continue # no unknown-country ranking import
-                k='recovery-dtp:'+key(u)
-                if state.get(k,{}).get('next_due','')>stamp:continue
-                jobs.append((-(y),state.get(k,{}).get('updated_at',''),u,h,k))
-            for _,__,u,h,k in sorted(jobs)[:min(limit,20)]:
-                try:
-                    rows=dtp_detail(fetch(u),u,h);dtp_dated+=len(rows)
-                    for r in rows:
-                        f,reason=matching(r,films.values(),proofs)
-                        ev=recovery_evidence(r,f,reason,stamp)
-                        if prior.get(ev['evidence_id'],{}).get('status') not in ('approved','rejected'):changed[ev['evidence_id']]=ev
-                    defer(k,u,'dated' if rows else 'no_explicit_dated_vn_total',7)
-                except m.PageError as e:errors+=1;defer(k,u,str(e),7)
-            log('DTP_DETAIL','success' if dtp_count else 'partial',f'rankings={dtp_count}; links={len(links)}; dated={dtp_dated}',dtp_dated)
-        except (m.SourceStop,m.PageError,requests.RequestException) as e:errors+=1;log('DTP_DETAIL','partial',str(e))
+            if state.get(stop_key,{}).get('next_due','')>stamp:
+                stop='source cooldown'
+            else:
+                fetch=get('DOANHTHUPHIM');body=fetch(m.DTP);links,ranking=gap.directory(body)
+                # Preserve the known regression seed if the directory has no metadata for it.
+                for title,u in DTP_SEEDS.items():
+                    if u in links and not links[u].get('release_year') and title in DTP_SEED_HINTS:
+                        # Seed hints are for scheduling only. Profile metadata is still required.
+                        links[u]['seed_title']=title
+                dtp_count=len(ranking)
+                jobs,dtp_stats=gap.select(links,list(films.values()),known,state,start,end,stamp,min(limit,25))
+                for _,__,___,u,h,k in jobs:
+                    attempted+=1
+                    try:
+                        rows,reason=gap.detail(fetch(u),u,h);parsed+=bool(rows)
+                        if rows:
+                            r=rows[0];dtp_dated+=1
+                            if not eligible(r,start,end):reason='outside_requested_year'
+                            else:
+                                # Only independent metadata observed in this source, not a local DB guess.
+                                if r.get('director') and r.get('release_date_vn'):
+                                    proofs.append({**r,'source':'DOANHTHUPHIM'})
+                                f,match_reason=matching(r,films.values(),proofs)
+                                eid='multi:'+key(r['source'],r['source_url'],m.norm(r['title']),r['as_of'],r['revenue_vnd'])
+                                ev={**r,'evidence_id':eid,'film_id':f['film_id'] if f else '', 'captured_at':stamp}
+                                if r['status']=='eligible':
+                                    ev.update(status='verified' if f else 'review',reason=match_reason if f else 'identity_unmatched: '+match_reason)
+                                    reason='matched' if f else 'identity_unmatched'
+                                else:ev['status']='review'
+                                if prior.get(eid,{}).get('status') not in ('approved','rejected','verified'):
+                                    changed[eid]=ev
+                                else:reason='existing_evidence_preserved'
+                        dtp_stats[reason]+=1
+                        defer(k,u,reason,0 if reason=='outside_requested_year' else (30 if reason in ('matched','existing_evidence_preserved') else 7))
+                        if rows:updates[-1]['offset']=str(year(rows[0]) or '')
+                        print('DTP_DETAIL_146 page',urlparse(u).path,reason,flush=True)
+                    except m.PageError as e:
+                        errors+=1;reason=str(e);dtp_stats['page_error']+=1;defer(k,u,reason,7);print('DTP_DETAIL_146 page',urlparse(u).path,reason,flush=True)
+        except (m.SourceStop,m.PageError,requests.RequestException) as e:
+            errors+=1;stop=str(e);defer(stop_key,m.DTP,stop,1);log('DTP_STOP','partial',stop)
+        log('DTP_DETAIL','partial' if stop or not parsed else 'success',f'links={len(links)}; rankings={dtp_count}; attempted={attempted}; dated={dtp_dated}; '+ '; '.join(f'{k}={v}' for k,v in sorted(dtp_stats.items()))+(f'; stop={stop}' if stop else ''),dtp_dated)
     # Public regression links: independent metadata proofs, not monetary facts.
     # Persist valid observations so a later recovery can use them without refetch.
     if start<=2026<=end and not any(norm('Bóng Ma Nhà Hát') in names(f) for f in films.values()):
@@ -271,7 +287,7 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
                 log('MOJO_ANNUAL','success' if n else 'partial',f'attempted={attempts}; review_only={n}',n)
             except (m.SourceStop,m.PageError,requests.RequestException,ValueError) as e:errors+=1;log('MOJO_ANNUAL','partial',str(e))
     # No need to refetch monetary observations: resolve stored dated evidence first.
-    candidates=[r for r in prior.values() if r.get('status')=='review' and enabled_evidence(r) and eligible(r,start,end) and m.parse_date(r.get('as_of','')) and r.get('scope')=='VN' and r.get('revenue_period')=='total']
+    candidates=[r for r in {**prior,**changed}.values() if r.get('status')=='review' and enabled_evidence(r) and eligible(r,start,end) and m.parse_date(r.get('as_of','')) and r.get('scope')=='VN' and r.get('revenue_period')=='total']
     # Known films are cheap to check; remote lookups rotate with persistent cooldown.
     candidates.sort(key=lambda r:(-year(r),state.get('recovery-id:'+key(r['evidence_id']),{}).get('updated_at',''),r['evidence_id']))
     for r in candidates:
@@ -314,7 +330,7 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,limit=20,clock=None):
             if len(reopen)>=30:break
         upsert(book,'BOX_OFFICE_QUEUE',reopen);queue_reopened=len(reopen)
     upsert(book,'REVENUE_DISCOVERY_STATE',updates)
-    log('REVENUE_RECOVERY','partial' if errors else 'success',f'range={start}-{end}; reviewed={len(candidates)}; recovered={len(changed)}; new_tmdb={new_films}; new_local={local_added}; tmdb_lookups={lookups}; dtp_rankings={dtp_count}; dtp_dated={dtp_dated}; bov_reopened={queue_reopened}; new_films={len(snapshots)}; latest={len(latest)}; errors={errors}',len(snapshots))
+    log('REVENUE_RECOVERY','partial' if errors else 'success',f'range={start}-{end}; reviewed={len(candidates)}; recovered={sum(r.get('status')=='verified' for r in changed.values())}; evidence_written={len(changed)}; new_tmdb={new_films}; new_local={local_added}; tmdb_lookups={lookups}; dtp_rankings={dtp_count}; dtp_dated={dtp_dated}; bov_reopened={queue_reopened}; new_films={len(snapshots)}; latest={len(latest)}; errors={errors}',len(snapshots))
     upsert(book,'CRAWL_LOG',logs)
     for r in logs:print(r['source'],r['status'],r['message'])
     return len(snapshots)

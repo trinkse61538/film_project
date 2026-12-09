@@ -9,7 +9,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_live, import, init, preview]
+        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_live, import, init, preview]
         default: sync
       start_year:
         type: string
@@ -87,6 +87,7 @@ jobs:
             revenue_discovery) python multi_revenue.py --mode discovery --start "$START_YEAR" --end "$END_YEAR" ;;
             revenue_reconcile) python multi_revenue.py --mode reconcile --start "$START_YEAR" --end "$END_YEAR" ;;
             revenue_recovery) python revenue_recovery.py --start "$START_YEAR" --end "$END_YEAR" ;;
+            revenue_gap) python revenue_recovery.py --start "$START_YEAR" --end "$END_YEAR" --limit 25 ;;
             revenue_live) python revenue_recovery.py --limit 8 && python revenue.py && python multi_revenue.py --mode live ;;
             backfill) BOV_ALLOWED=false python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
             *)
