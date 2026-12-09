@@ -3,12 +3,13 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '0 0,12 * * *'
+    - cron: '0 0,12 * * *' # 07:00 and 19:00 VN — full sync
+    - cron: '0 4,8,16 * * *' # 11:00, 15:00, 23:00 VN — discovery only
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [sync, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_live, import, init, preview]
+        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_live, import, init, preview]
         default: sync
       start_year:
         type: string
@@ -42,7 +43,9 @@ jobs:
       CINEMATONE_ALLOWED: ${{ vars.CINEMATONE_ALLOWED }}
       DOANHTHUPHIM_ALLOWED: ${{ vars.DOANHTHUPHIM_ALLOWED }}
       PRESS_REVENUE_ALLOWED: ${{ vars.PRESS_REVENUE_ALLOWED }}
-      MODE: ${{ inputs.mode || 'sync' }}
+      MOVEEK_ALLOWED: ${{ vars.MOVEEK_ALLOWED }}
+      GALAXY_DISCOVERY_ALLOWED: ${{ vars.GALAXY_DISCOVERY_ALLOWED }}
+      MODE: ${{ inputs.mode || (github.event.schedule == '0 4,8,16 * * *' && 'film_discovery') || 'sync' }}
       START_YEAR: ${{ inputs.start_year }}
       END_YEAR: ${{ inputs.end_year }}
     steps:
@@ -62,6 +65,12 @@ jobs:
         shell: bash
         run: |
           case "$MODE" in
+            film_discovery)
+              if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+                python film_discovery.py
+              else
+                python film_discovery.py --start "$START_YEAR" --end "$END_YEAR"
+              fi ;;
             init) python crawl.py --init-only ;;
             enrich) python crawl.py --enrich-only ;;
             import) python crawl.py --import-only ;;
@@ -78,6 +87,7 @@ jobs:
               if ! BOV_ALLOWED=false python coverage.py --mode sync; then
                 echo "::warning::Coverage had errors; continuing revenue sync."
               fi
+              python film_discovery.py
               python revenue.py && python multi_revenue.py --mode live ;;
           esac
       - name: Export permitted data

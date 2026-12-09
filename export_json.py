@@ -4,8 +4,10 @@ from pathlib import Path
 from datetime import datetime, timezone
 from store import spreadsheet, read_rows
 from revenue import latest_rows, release_year
+from film_identity import tmdb_id
+from zoneinfo import ZoneInfo
 PUBLIC = {
- 'FILMS': 'film_id title original_title production_year release_year release_date_vn release_date_world country genres director cast production_companies distributor budget_vnd status source_url updated_at'.split(),
+ 'FILMS': 'film_id title original_title production_year release_year release_date_vn release_date_world country genres director cast production_companies distributor budget_vnd status source_url updated_at tmdb_id'.split(),
  'BOX_OFFICE': 'snapshot_id film_id as_of revenue_period revenue_vnd tickets scope source_url captured_at'.split(),
  'COMPANIES': 'company_id name role source_url updated_at'.split(),
  'TALENTS': 'talent_id name role source_url updated_at'.split(),
@@ -61,7 +63,17 @@ def build(book):
     result['crawl_log']=[{k:r.get(k,'') for k in ('source','status','started_at','finished_at','rows_written','message')} for r in logs][-30:][::-1]
     result['source_health']=source_health(logs)
     result['revenue_coverage']=revenue_coverage(result['films'],result['box_office_latest'])
-    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.4.2';return result
+    discovery=read_rows(book,'FILM_DISCOVERY'); today=datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).date().isoformat()
+    def vn_date(v):
+        try:return datetime.fromisoformat(v).astimezone(ZoneInfo('Asia/Ho_Chi_Minh')).date().isoformat()
+        except (ValueError,TypeError):return ''
+    first={}
+    for x in discovery:
+        fid=x.get('film_id');v=x.get('first_seen','')
+        if fid and x.get('status')=='linked' and v:first[fid]=min(v,first.get(fid,v))
+    created={x.get('film_id') for x in discovery if x.get('film_id') and vn_date(x.get('created_at',''))==today}
+    result['discovery_summary']={'new_films_today':len(created),'observations':len(discovery),'linked_films':len(first),'first_seen_today':sum(vn_date(v)==today for v in first.values()),'without_tmdb':sum(not tmdb_id(f) for f in result['films']), 'unresolved_observations':sum(x.get('status') in ('pending','review') for x in discovery),'upcoming':sum(f.get('release_date_vn','')>today for f in result['films'])}
+    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.4.3';return result
 if __name__=='__main__':
     if os.getenv('PUBLIC_DATA_ALLOWED','').lower()!='true':raise SystemExit('Public data publication not enabled')
     out=Path('docs/data/database.json');out.parent.mkdir(exist_ok=True);out.write_text(json.dumps(build(spreadsheet()),ensure_ascii=False),encoding='utf-8')

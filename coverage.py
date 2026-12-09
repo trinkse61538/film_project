@@ -9,6 +9,7 @@ import requests
 from bs4 import BeautifulSoup
 from store import spreadsheet, init_sheet, read_rows, upsert
 from crawl import tmdb, film_record
+from film_identity import resolve_tmdb
 from enrich import metadata, norm, key, process_imports
 
 DANAFF='https://danaff.vn/nguoi/vo-thanh-hoa'
@@ -24,9 +25,9 @@ def country_vn(d):return any(c.get('iso_3166_1')=='VN' for c in d.get('productio
 def titles(d):return {norm(d.get('title','')),norm(d.get('original_title',''))}-{''}
 def person_is_director(d,pid):return any(str(x.get('id'))==str(pid) and x.get('job')=='Director' for x in d.get('credits',{}).get('crew',[]))
 def append_names(old,new):return '; '.join(dict((norm(x),x) for x in parts(old)+parts(new)).values())
-def collect(d, prior=None, source=None):
+def collect(d, prior=None, source=None, stable_id=None):
     # Keep verified old values. Add credit names; TMDB blanks never erase prior data.
-    r=film_record(d);fid=r['film_id'];r['cast']='; '.join(dict.fromkeys(x['name'] for x in d.get('credits',{}).get('cast',[]) if x.get('name')))
+    r=film_record(d);fid=stable_id or r['film_id'];r['film_id']=fid;r['cast']='; '.join(dict.fromkeys(x['name'] for x in d.get('credits',{}).get('cast',[]) if x.get('name')))
     if prior:
         for k in ('title','original_title','production_year','release_year','release_date_vn','release_date_world','country','genres','distributor','budget_vnd','source_url'):
             if prior.get(k):r[k]=prior[k]
@@ -41,11 +42,13 @@ def collect(d, prior=None, source=None):
     for c in d.get('production_companies',[]):
         if not c.get('id') or not c.get('name'):continue
         cid='tmdb-company:'+str(c['id']);companies[cid]=dict(company_id=cid,name=c['name'],role='Production company',source_url='https://www.themoviedb.org/company/'+str(c['id']),updated_at=now())
-    return r,metadata(d),list(people.values()),list(credits.values()),list(companies.values())
+    return r,{**metadata(d),'film_id':fid},list(people.values()),list(credits.values()),list(companies.values())
 def save_movies(book, entries, films):
     rows={k:[] for k in ('FILMS','FILM_METADATA','TALENTS','FILM_CREDITS','COMPANIES')}
     for d,source in entries:
-        fid='tmdb:'+str(d['id']);rec=collect(d,films.get(fid),source)
+        fid=resolve_tmdb(film_record(d),films)
+        if not fid:continue
+        rec=collect(d,films.get(fid),source,stable_id=fid)
         for tab,v in zip(rows,rec):rows[tab].extend(v if isinstance(v,list) else [v])
         films[fid]=rec[0]
     for tab,v in rows.items():upsert(book,tab,v)

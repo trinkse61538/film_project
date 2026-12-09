@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 import requests
 from bs4 import BeautifulSoup
 from store import read_rows, upsert
+from film_identity import tmdb_id
 
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def key(*parts): return hashlib.sha256('|'.join(map(str,parts)).encode()).hexdigest()[:24]
@@ -24,10 +25,10 @@ def metadata(d):
 
 def enrich_tmdb(book, fetch, limit=120):
     films=read_rows(book,'FILMS'); old={x['film_id']:x for x in read_rows(book,'FILM_METADATA')}; out=[]; errors=0
-    candidates=[x for x in films if re.fullmatch(r'tmdb:\d+',x['film_id']) and (not old.get(x['film_id']) or old[x['film_id']].get('updated_at','')[:10] < (date.today().replace(day=1)).isoformat())]
+    candidates=[x for x in films if tmdb_id(x) and (not old.get(x['film_id']) or old[x['film_id']].get('updated_at','')[:10] < (date.today().replace(day=1)).isoformat())]
     candidates.sort(key=lambda x:(bool(old.get(x['film_id'])),old.get(x['film_id'],{}).get('updated_at',''),x['film_id']))
     for f in candidates[:limit]:
-        try: out.append(metadata(fetch('movie/'+f['film_id'].split(':')[1],language='vi-VN',append_to_response='release_dates,videos')))
+        try: out.append({**metadata(fetch('movie/'+tmdb_id(f),language='vi-VN',append_to_response='release_dates,videos')),'film_id':f['film_id']})
         except requests.RequestException: errors+=1
         if len(out)>=40: upsert(book,'FILM_METADATA',out); out=[]
     upsert(book,'FILM_METADATA',out)

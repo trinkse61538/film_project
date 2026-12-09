@@ -6,6 +6,7 @@ from urllib.robotparser import RobotFileParser
 import requests
 from bs4 import BeautifulSoup
 from store import spreadsheet, init_sheet, read_rows, upsert
+from film_identity import resolve_tmdb, tmdb_id
 from enrich import metadata, enrich_tmdb, process_imports, wikidata, feeds
 
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
@@ -27,14 +28,14 @@ def film_record(d):
     return dict(film_id='tmdb:'+mid,tmdb_id=mid,title=d.get('title') or d.get('original_title',''),original_title=d.get('original_title',''),release_date_world=release,release_date_vn=vn,release_year=(vn or release)[:4],country='; '.join(x['iso_3166_1'] for x in d.get('production_countries',[])),genres='; '.join(x['name'] for x in d.get('genres',[])),director='; '.join(director),cast='; '.join(x['name'] for x in credits.get('cast',[])[:10]),production_companies='; '.join(x['name'] for x in d.get('production_companies',[])),status=d.get('status',''),source_url='https://www.themoviedb.org/movie/'+mid,updated_at=now())
 
 def crawl_tmdb(book, start, end, max_pages, refresh_days):
-    old={r['film_id']:r for r in read_rows(book,'FILMS')}; films=[]; people={}; credits=[]; companies={}; meta=[]; seen=set(); truncated=False
+    old={r['film_id']:r for r in read_rows(book,'FILMS')}; by_mid={tmdb_id(r):r for r in old.values() if tmdb_id(r)}; films=[]; people={}; credits=[]; companies={}; meta=[]; seen=set(); truncated=False
     for year in range(start,end+1):
         for page in range(1,max_pages+1):
             data=tmdb('discover/movie',with_origin_country='VN',primary_release_year=year,language='vi-VN',sort_by='primary_release_date.desc',page=page,include_adult='false')
             for m in data.get('results',[]):
                 mid=str(m['id']); fid='tmdb:'+mid
                 if mid in seen: continue
-                seen.add(mid); prior=old.get(fid)
+                seen.add(mid); prior=by_mid.get(mid)
                 if prior:
                     try:
                         if (datetime.now(timezone.utc)-datetime.fromisoformat(prior['updated_at'])).days < refresh_days: continue
@@ -42,7 +43,15 @@ def crawl_tmdb(book, start, end, max_pages, refresh_days):
                 d=tmdb('movie/'+mid,language='vi-VN',append_to_response='credits,release_dates,videos')
                 r=film_record(d)
                 if 'VN' not in r['country'].split('; '): continue # uncertain country not silently classified
-                films.append(r); meta.append(metadata(d))
+                fid=resolve_tmdb(r,old)
+                if not fid:continue # ambiguous local ID; no duplicate
+                r['film_id']=fid
+                if fid.startswith('filmos:'):
+                    prior=old[fid]
+                    for k in ('title','original_title','release_date_vn','release_year','source_url','country'):
+                        if prior.get(k):r[k]=prior[k]
+                old[fid]=r;by_mid[mid]=r
+                films.append(r); meta.append({**metadata(d),'film_id':fid})
                 entries=[(x,'Diễn viên') for x in d.get('credits',{}).get('cast',[])[:10]]+[(x,x['job']) for x in d.get('credits',{}).get('crew',[]) if x.get('job') in ('Director','Producer','Writer','Screenplay')]
                 for x,role in entries:
                     pid='tmdb-person:'+str(x['id']); url='https://www.themoviedb.org/person/'+str(x['id'])

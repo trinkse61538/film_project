@@ -38,3 +38,6 @@ SCHEMA.update({
  'REVENUE_EVIDENCE': 'evidence_id film_id title release_year release_date_vn director source source_url as_of revenue_vnd original_value currency fx scope revenue_period method status reason captured_at'.split(),
  'REVENUE_DISCOVERY_STATE': 'state_id url offset updated_at next_due result'.split(),
 })
+
+# v1.4.3: source-level discovery queue; not exported verbatim.
+SCHEMA['FILM_DISCOVERY']='discovery_id source source_url title release_date_vn director genres runtime_minutes first_seen last_checked next_due status film_id reason country tmdb_checked_at linked_at created_at'.split()
