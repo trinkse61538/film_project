@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict');const t=require('../docs/table-tools.js');
+const a={film_id:'a',scope:'VN',revenue_period:'total',source_url:'https://a.example/a',as_of:'2026-12-08',captured_at:'2026-12-08T10:00:00Z',revenue_vnd:'4952128370'};
+const b={...a,as_of:'2026-12-09',captured_at:'2026-12-09T00:00:00Z',revenue_vnd:'5289666870'};
+const c={...b,film_id:'b',source_url:'https://b.example/b'};
+const g=t.revenueGroups([a,b,c,{...a,scope:'WORLD'},{...a,revenue_vnd:''},{...a,source_url:'javascript:evil'}]);
+assert.equal(g.length,2);assert.equal(g[0].snapshot_count,2);assert.equal(g[0].change_vnd,337538500);assert.equal(g[0].revenue_vnd,b.revenue_vnd);assert.equal(g[1].change_vnd,null);
+assert.equal(t.revenueGroups([a,{...b,source_url:'https://b.example/a'}])[0].change_vnd,null);
+assert.equal(t.revenueGroups([b,{...a,revenue_vnd:'0'}])[0].change_pct,null);
+assert.equal(t.revenueGroups([a,{...b,revenue_vnd:'1'}])[0].change_vnd,1-Number(a.revenue_vnd));
+assert.equal(t.sortRows(g,'change_vnd',-1)[0].film_id,'a');assert.equal(t.sortRows(g,'change_vnd',1)[1].film_id,'b');
+assert.equal(t.duplicateCandidates([{film_id:'1',title:'Chị Dâu',release_year:'2024'},{film_id:'2',title:'Chi Dau',release_year:'2024'},{film_id:'3',title:'Chị Dâu',release_year:'2025'}]).length,1);
+assert.equal(t.duplicateCandidates([{film_id:'1',title:'Mai',release_year:'2024',original_title:'Mai'}]).length,0);
+assert.match(t.signedMoney(-1000000000,'compact'),/^−1 tỷ$/);assert.equal(t.signedMoney(null,'full'),'—');console.log('14 history and duplicate assertions passed');

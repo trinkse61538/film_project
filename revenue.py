@@ -15,7 +15,7 @@ from enrich import key, norm
 TZ=ZoneInfo('Asia/Ho_Chi_Minh')
 AGENT='FilmOS/1.3.5 (https://film.khaitringuyen.com; film metadata research)'
 ARCHIVE=urljoin(BOV,'movie_category/phim-viet-nam/')
-PUBLIC_SEEDS=('dia-dao-mat-troi-trong-bong-toi','chuyen-ma-gan-nha','doi-mat-duong','bau-vat-troi-cho','tai','me-min-giao-keo-voi-quy','quy-cau','hai-phuong','thien-than-ho-menh','chi-tro-ly-cua-anh','de-men-cuoc-phieu-luu-toi-xom-lay-loi','mua-lua-anh-trai-vuot-ngan-chong-gai-movie','nhan-duyen-nguoi-yeu-tien-kiep-2')
+PUBLIC_SEEDS=('dia-dao-mat-troi-trong-bong-toi','chuyen-ma-gan-nha','doi-mat-duong','bau-vat-troi-cho','tai','me-min-giao-keo-voi-quy','quy-cau','hai-phuong','thien-than-ho-menh','chi-tro-ly-cua-anh','de-men-cuoc-phieu-luu-toi-xom-lay-loi','mua-lua-anh-trai-vuot-ngan-chong-gai-movie','nhan-duyen-nguoi-yeu-tien-kiep-2','lat-mat-8-vong-tay-nang','phi-phong-quy-mau-rung-thieng','pha-dam-sinh-nhat-me','thien-duong-mau')
 class Blocked(RuntimeError): pass
 class SourceError(RuntimeError): pass
 
@@ -169,7 +169,7 @@ def release_year(f, source_date=''):
 def valid_range(start,end):
     return start is not None and end is not None and 1800<=start<=end<=2100
 
-def select_jobs(queue,mapping,films,hot_links,t,limit,existing,year_range=None,preferred=None):
+def select_jobs(queue,mapping,films,hot_links,t,limit,existing,year_range=None,preferred=None,priority_missing=None):
     # A snapshot is immutable for a film/source/slot; errors use next_due backoff.
     groups={k:[] for k in ('HOT','WARM','MISSING','COLD')}
     for u,q in queue.items():
@@ -182,7 +182,7 @@ def select_jobs(queue,mapping,films,hot_links,t,limit,existing,year_range=None,p
         g=cadence(f,t)[0] if fid else 'MISSING'
         if u in hot_links:g='HOT'
         groups[g].append((q.get('last_attempt',''),u))
-    for g in groups:groups[g].sort(key=lambda x:(x[1] not in (preferred or set()),x[0],x[1]))
+    for g in groups:groups[g].sort(key=lambda x:(x[1] not in (priority_missing or set()),x[1] not in (preferred or set()),x[0],x[1]))
     # Reserve capacity for history even on busy days; unused capacity redistributed.
     quotas={'HOT':max(1,limit//2),'WARM':limit//8,'MISSING':limit//4,'COLD':limit//8}
     out=[]
@@ -300,7 +300,8 @@ def run(book,historical=False,fetch=None,t=None,year_range=None):
             page=nextpage
             if page==1:break
         preferred={u for u in queue if candidate_ids(u,index) or u in archive_members or u in seed_urls}
-        jobs=select_jobs(queue,mapping,films,hot,t,70 if historical else 48,ids,year_range,preferred)
+        priority_missing={u for u in queue if any(fid not in known_ids and (release_year(films.get(fid,{})) or 0)>=t.astimezone(TZ).year-2 for fid in candidate_ids(u,index))}
+        jobs=select_jobs(queue,mapping,films,hot,t,70 if historical else 48,ids,year_range,preferred,priority_missing)
         for u in jobs:
             if queue[u].get('status')=='alias' or (mapping.get(u,{}).get('film_id') and snap_id(mapping[u]['film_id'],u,t) in ids):continue
             attempted+=1
@@ -400,7 +401,7 @@ def main():
     else:
         try:n,status,msg=run(b,a.historical,year_range=yr)
         except (Blocked,requests.RequestException) as e:status='failed';msg=type(e).__name__+'; check robots/network'
-    upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=start,finished_at=iso(datetime.now(timezone.utc)),source='BOV_REVENUE_135',status=status,rows_written=str(n),message=msg)])
+    upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=start,finished_at=iso(datetime.now(timezone.utc)),source='BOV_REVENUE_144',status=status,rows_written=str(n),message=msg)])
     print(status,n,msg)
     if status in ('failed','partial'):print('::warning::Revenue source incomplete; see CRAWL_LOG')
 if __name__=='__main__':main()

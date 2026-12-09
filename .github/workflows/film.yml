@@ -43,6 +43,8 @@ jobs:
       CINEMATONE_ALLOWED: ${{ vars.CINEMATONE_ALLOWED }}
       DOANHTHUPHIM_ALLOWED: ${{ vars.DOANHTHUPHIM_ALLOWED }}
       PRESS_REVENUE_ALLOWED: ${{ vars.PRESS_REVENUE_ALLOWED }}
+      DANTRI_REVENUE_ALLOWED: ${{ vars.DANTRI_REVENUE_ALLOWED }}
+      TIENPHONG_REVENUE_ALLOWED: ${{ vars.TIENPHONG_REVENUE_ALLOWED }}
       MOVEEK_ALLOWED: ${{ vars.MOVEEK_ALLOWED }}
       GALAXY_DISCOVERY_ALLOWED: ${{ vars.GALAXY_DISCOVERY_ALLOWED }}
       MODE: ${{ inputs.mode || (github.event.schedule == '0 4,8,16 * * *' && 'film_discovery') || 'sync' }}
@@ -55,11 +57,15 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests
+        env:
+          DANTRI_REVENUE_ALLOWED: "false"
+          TIENPHONG_REVENUE_ALLOWED: "false"
       - run: node tests/test_search.js
       - run: node tests/test_worker.mjs
       - run: node tests/test_filmography.mjs
       - run: node tests/test_revenue_query.mjs
       - run: node tests/test_table_tools.js
+      - run: node tests/test_history_groups.js
       - name: Sync Google Sheets
         if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.MODE != 'preview'
         shell: bash

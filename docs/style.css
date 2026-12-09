@@ -3,3 +3,5 @@
 
 /* Interactive data tables */
 .sort-header{display:flex;align-items:center;gap:8px;background:none;border:0;border-radius:4px;padding:0;color:inherit;text-align:left;font:inherit;text-transform:inherit;letter-spacing:inherit;white-space:nowrap}.sort-header span{opacity:.65}th[aria-sort="ascending"] .sort-header,th[aria-sort="descending"] .sort-header{color:var(--accent)}.sort-header:focus-visible{outline:2px solid var(--accent);outline-offset:4px}.money-cell{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.table-pages{display:flex;justify-content:flex-end;align-items:center;gap:12px;padding-top:16px;color:#9eb0c7;font-size:12px}.table-pages button:disabled{opacity:.45;cursor:default}.table-pages button:disabled:hover{background:#18212e;color:inherit}tbody tr:hover{background:#1e2938}
+
+.history-toggle{font-size:11px;padding:3px 7px;margin-left:6px;white-space:nowrap}.history-detail>td{background:#202c3b;padding:12px 18px!important}.history-inner{max-height:350px;overflow:auto}.history-inner td:first-child{font-weight:400}.history-inner th{white-space:normal}
