@@ -15,3 +15,19 @@ const state=new FilmState({storage:{get:async k=>structuredClone(m.get(k)),put:a
 async function ask(text,id){const r=await state.fetch(new Request('https://internal/event',{method:'POST',body:JSON.stringify({chat:'x',sender:'a',id,text})}));assert.equal(r.status,200);}
 await ask('kiểm tra xem database có bao nhiêu film có chính xác doanh thu rồi','1');assert.match(sent.at(-1),/24\/25/);await ask('cho tôi thông tin tựa của 82 film trên','2');assert.match(sent.at(-1),/Tựa phim/);await ask('/more','3');assert.match(sent.at(-1),/Tựa phim/);await ask('/ai','4');assert.match(sent.at(-1),/100\/100/);await ask('?','5');assert.match(sent.at(-1),/Trợ lý điện ảnh/);assert.equal(aiCalls,0);assert.equal(m.get('chat_quota').n,100);assert.equal((await (await worker.fetch(new Request('https://test/health'),{},{})).text()),'FilmOS webhook v1.3.4');
 console.log('Revenue query regression tests passed (local + mock webhook)');
+
+// v1.4.1: explicit new subject must not inherit a previous revenue query.
+const directorDb={...db,films:[...db.films,{film_id:'nqd1',title:'Tiệc Trăng Máu',director:'Nguyễn Quang Dũng',release_year:'2020'},{film_id:'nqd2',title:'Yêu Nhầm Bạn Thân',director:'Diệp Thế Vinh; Nguyễn Quang Dũng',release_year:'2025'}]};
+for(const context of [undefined,p,follow,localPlan('/missing 2024',directorDb)]){
+ for(const question of ['liệt kê các film của đạo diễn Nguyễn Quang Dũng','liệt kê các phim của Nguyễn Quang Dũng']){
+  const plan=localPlan(question,directorDb,context);assert.equal(plan.intent,'list');assert.deepEqual(plan.terms,['Nguyễn Quang Dũng']);const result=execute(plan,directorDb);assert.match(result.text,/Tìm thấy 2 phim/);assert.match(result.text,/Tiệc Trăng Máu/);assert.doesNotMatch(result.text,/Tựa phim 0/);
+ }
+ const plan=localPlan('liệt kê các phim của đạo diễn Võ Thanh Hòa',directorDb,context);assert.equal(plan.intent,'list');assert.equal(plan.role,'director');
+}
+assert.equal(localPlan('liệt kê các phim trên',directorDb,p).intent,'revenue_list');
+assert.equal(localPlan('liệt kê các phim trên',directorDb).command,'no_context');
+assert.equal(localPlan('liệt kê các phim của đạo diễn Không Có Trong DB',directorDb,p),null);
+// Mock a webhook with exhausted AI quota and a previous revenue context.
+globalThis.fetch=async(u,o)=>{if(u.includes('/sendMessage')){sent.push(JSON.parse(o.body).text);return new Response('{"ok":true}')}if(u.includes('deepseek')){aiCalls++;throw Error('unexpected AI')}return new Response(JSON.stringify(directorDb))};
+await ask('liệt kê các film của đạo diễn Nguyễn Quang Dũng','6');assert.match(sent.at(-1),/Tìm thấy 2 phim/);assert.match(sent.at(-1),/Tiệc Trăng Máu/);assert.equal(aiCalls,0);assert.equal(m.get('chat_quota').n,100);
+console.log('Context routing regression tests passed');

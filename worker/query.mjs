@@ -47,7 +47,8 @@ export function localPlan(q,db,ctx){
    const intent=/\b(chua co|thieu)\b/.test(s)?'missing_revenue':/\b(bao nhieu|so luong|may phim|do phu)\b/.test(s)?'revenue_count':'revenue_list';
    return make(intent,{...time,limit:20});
  }
- const follow=/\b(danh sach|liet ke|tua|ten phim|ten cua|thong tin|nhung phim nao)\b/.test(s)&&/\b(tren|do|nay|vua|cac phim|nhung phim)\b/.test(s);
+ // Inherit only an explicit reference to the previous result, not generic list wording.
+ const follow=/\b(danh sach|liet ke|tua|ten phim|ten cua|thong tin|nhung phim nao)\b/.test(s)&&/\b(tren|do|nay|vua neu|vua tim|vua liet ke)$/.test(s)&&!remainder.replace(/\b(vua|neu|tim)\b/g,' ').trim();
  if(ctx&&follow&&!revenueWord&&!ys.length&&['revenue_count','revenue_list','missing_revenue','count','list','top_revenue'].includes(ctx.intent)){
    return make(ctx.intent==='revenue_count'?'revenue_list':ctx.intent==='count'?'list':ctx.intent,{...ctx,intent:ctx.intent==='revenue_count'?'revenue_list':ctx.intent==='count'?'list':ctx.intent,limit:20});
  }
