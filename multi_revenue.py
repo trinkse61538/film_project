@@ -1,0 +1,247 @@
+"""Opt-in public revenue discovery. No paywalls, search scraping, or AI.
+Cinematone: dated VN observations with source FX. DTP: undated candidates only.
+VietnamNet: a narrowly scoped dated 2024 table, no generic prose inference.
+"""
+import argparse, os, re, time, uuid
+from datetime import date, datetime, timezone, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from urllib.parse import urljoin, urlparse
+from urllib.robotparser import RobotFileParser
+import requests
+from bs4 import BeautifulSoup
+from store import spreadsheet, init_sheet, read_rows, upsert
+from coverage import titles, parts
+from enrich import norm, key
+from revenue import latest_rows, release_year
+
+CINE='https://cinematone.info'
+DTP='https://doanhthuphim.vn/tong-hop'
+PRESS='https://vietnamnet.vn/10-phim-viet-lo-nang-nhat-2024-canh-nong-khong-cuu-noi-doanh-thu-cham-day-2355405.html'
+AGENT='FilmOS/1.4.0 (https://film.khaitringuyen.com; public film data research)'
+FLAGS={'CINEMATONE':'CINEMATONE_ALLOWED','DOANHTHUPHIM':'DOANHTHUPHIM_ALLOWED','PRESS':'PRESS_REVENUE_ALLOWED'}
+HOSTS={'CINEMATONE':{'cinematone.info','www.cinematone.info'},'DOANHTHUPHIM':{'doanhthuphim.vn','www.doanhthuphim.vn'},'PRESS':{'vietnamnet.vn','www.vietnamnet.vn'}}
+class SourceStop(RuntimeError):pass
+class PageError(RuntimeError):pass
+
+def now():return datetime.now(timezone.utc).isoformat(timespec='seconds')
+def enabled(s):return s in FLAGS and os.getenv(FLAGS[s],'').lower()=='true'
+def valid_url(s,u):
+    p=urlparse(u);return s in HOSTS and p.scheme=='https' and p.netloc in HOSTS[s] and not p.fragment and not p.query and not re.search(r'/(?:login|signin|register|account|dang-nhap)(?:/|$)',p.path,re.I)
+class Fetcher:
+    def __init__(self,source,limit=45):
+        self.source=source;self.limit=limit;self.calls=0;self.last=0;self.robots={};self.session=requests.Session();self.session.headers['User-Agent']=AGENT
+    def get(self,u,delay):
+        if self.calls>=self.limit:raise SourceStop('request budget reached')
+        time.sleep(max(0,delay-(time.monotonic()-self.last)));self.last=time.monotonic();self.calls+=1
+        try:return self.session.get(u,timeout=(8,20),allow_redirects=False)
+        except requests.RequestException as e:raise PageError(type(e).__name__) from e
+    def __call__(self,u):
+        seen=set()
+        for _ in range(4):
+            if not valid_url(self.source,u) or u in seen:raise PageError('unsafe redirect or loop')
+            seen.add(u);p=urlparse(u);host=p.netloc
+            if host not in self.robots:
+                robot=RobotFileParser('https://'+host+'/robots.txt');r=self.get(robot.url,3)
+                if r.status_code!=200 or 'html' in r.headers.get('Content-Type','').lower() or r.text.lstrip().startswith('<'):raise SourceStop('robots unavailable')
+                robot.parse(r.text.splitlines());delay=max(3,robot.crawl_delay(AGENT) or 0);rr=robot.request_rate(AGENT)
+                if rr and rr.requests:delay=max(delay,rr.seconds/rr.requests)
+                self.robots[host]=(robot,delay)
+            robot,delay=self.robots[host]
+            if not robot.can_fetch(AGENT,u):raise SourceStop('robots disallows URL')
+            r=self.get(u,delay)
+            if r.status_code in (401,403,429,451):raise SourceStop('HTTP '+str(r.status_code))
+            if r.status_code in (301,302,303,307,308):
+                if not r.headers.get('Location'):raise PageError('redirect missing Location')
+                u=urljoin(u,r.headers['Location']);continue
+            if r.status_code!=200:raise PageError('HTTP '+str(r.status_code))
+            if 'html' not in r.headers.get('Content-Type','').lower():raise PageError('not HTML')
+            return r.text
+        raise PageError('redirect limit')
+
+def soup_of(html):
+    s=BeautifulSoup(html,'html.parser')
+    for x in s.select('script,style,noscript,template,[hidden],[aria-hidden=true],.d-none,.hidden,.sr-only'):
+        if x.parent:x.decompose()
+    for x in s.select('[style]'):
+        if x.parent and re.search(r'display\s*:\s*none|visibility\s*:\s*hidden',x.get('style',''),re.I):x.decompose()
+    return s
+
+def parse_date(s):
+    for fmt in ('%d/%m/%Y','%d/%m/%y','%Y-%m-%d'):
+        try:return datetime.strptime(s.strip(),fmt).date().isoformat()
+        except ValueError:pass
+    return ''
+def number(s):
+    # Decimal comma or dot; no thousands interpretation except explicit FX.
+    if not re.fullmatch(r'\d+(?:[,.]\d+)?',s):return None
+    try:return Decimal(s.replace(',','.'))
+    except InvalidOperation:return None
+
+def vn_amount(s):
+    m=re.fullmatch(r'\s*(\d+(?:[,.]\d+)?)\s*(ty|trieu)(?:\s+dong)?\s*',norm_money(s))
+    if not m:return None
+    n=number(m[1])* (10**9 if m[2]=='ty' else 10**6)
+    return int(n) if 0<n<10**13 else None
+
+def norm_money(s):
+    import unicodedata
+    return ' '.join(''.join(c for c in unicodedata.normalize('NFD',s.lower().replace('đ','d')) if not unicodedata.combining(c)).split())
+def usd_amount(s):
+    m=re.fullmatch(r'(\d+(?:[,.]\d+)?)\s*(trieu|nghin|ngan|million|thousand|m|k)?(?:\s*usd)?',norm_money(s))
+    if not m:return None
+    return number(m[1])*({'trieu':10**6,'million':10**6,'m':10**6,'nghin':1000,'ngan':1000,'thousand':1000,'k':1000}.get(m[2],1))
+def fx_amount(s):
+    if not re.fullmatch(r'\d{2}[,.]\d{3}|\d{5}',s.strip()):return None
+    n=int(re.sub(r'\D','',s));return n if 15000<=n<=40000 else None
+
+def cine_links(html,base):
+    s=soup_of(html);out={}
+    for a in s.select('a[href]'):
+        u=urljoin(base,a['href']);p=urlparse(u);title=a.get_text(' ',strip=True)
+        m=re.fullmatch(r'/movies/(?:profit/)?([\w%-]+\.htm)',p.path)
+        if not valid_url('CINEMATONE',u) or not m or p.query or not title or norm(title).startswith('phim viet'):continue
+        # Derived public route is a candidate, verified by page title/date before import.
+        dest=CINE+'/movies/profit/'+m[1];out[dest]=title
+    return out
+
+def parse_cine(html,url):
+    s=soup_of(html);title='';year='';vn_date=''
+    # Breadcrumb is explicitly labelled title (year), not a navigation card.
+    for a in s.select('a[href]'):
+        v=a.get_text(' ',strip=True);m=re.fullmatch(r'(.+)\s*\(((?:19|20)\d{2})\)',v)
+        if m and urlparse(url).path.rsplit('/',1)[-1]==urlparse(urljoin(url,a['href'])).path.rsplit('/',1)[-1]:title,year=m[1].strip(),m[2];break
+    lines=list(s.stripped_strings)
+    for i,v in enumerate(lines[:-1]):
+        if norm(v)=='phat hanh tai viet nam':vn_date=parse_date(lines[i+1]);break
+    if not title or not vn_date:return []
+    out=[]
+    for table in s.select('table'):
+        rows=[[c.get_text(' ',strip=True) for c in tr.find_all(['th','td'],recursive=False)] for tr in table.select('tr')]
+        for i,header in enumerate(rows):
+            h=[norm(c) for c in header]
+            if not all(x in h for x in ('ngay cap nhat','viet nam','ty gia')):continue
+            idx=[h.index(x) for x in ('ngay cap nhat','viet nam','ty gia')]
+            for row in rows[i+1:]:
+                if len(row)<=max(idx):continue
+                d=parse_date(row[idx[0]]);usd=usd_amount(row[idx[1]]);fx=fx_amount(row[idx[2]])
+                if not d or d<vn_date or d>date.today().isoformat() or not usd or not fx:continue
+                amount=int((usd*fx).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
+                if 0<amount<10**13:out.append(dict(title=title,release_year=year,release_date_vn=vn_date,as_of=d,revenue_vnd=str(amount),original_value=row[idx[1]],currency='USD',fx=str(fx),source_url=url,source='CINEMATONE',method='VN dated cumulative; rounded USD × source FX'))
+            break
+    return sorted(out,key=lambda r:r['as_of'])[-1:]
+
+def parse_dtp(html,url=DTP):
+    s=soup_of(html);flat=' '.join(s.stripped_strings);out=[]
+    # Visible ranking cards have #rank YEAR title ĐD: director amount Chi tiết.
+    pat=r'#\s*\d+\s+((?:19|20)\d{2})\s+(.{1,180}?)\s*ĐD:\s*(.{1,100}?)\s+(?:(hơn|gần|khoảng)\s+)?(\d+(?:[,.]\d+)?)\s*(tỷ|triệu)\s*đồng\s+Chi tiết'
+    for m in re.finditer(pat,flat,re.I):
+        y,title,director,qual,n,unit=m.groups();amount=vn_amount(n+' '+unit)
+        if amount:out.append(dict(title=title.strip(),release_year=y,director=director.strip(),as_of='',revenue_vnd=str(amount),original_value=' '.join(x for x in (qual,n,unit) if x),currency='VND',source_url=url,source='DOANHTHUPHIM',method='undated ranking; manual date/scope review'))
+    return out
+
+PRESS_TITLES={'biet doi hot girl','doa hoa mong manh','domino loi thoat cuoi cung','cu li khong bao gio khoc','tra','an mang lau 4','sang den','b4s truoc gio yeu','mong vuot','mua he dep nhat'}
+def parse_press(html,url=PRESS):
+    s=soup_of(html);flat=norm(s.get_text(' ',strip=True));out=[]
+    if 'tinh den het ngay 20 12 2024' not in flat or 'box office vietnam' not in flat:return []
+    for el in s.select('h2,h3,h4,li'):
+        m=re.fullmatch(r'\s*\d{1,2}\.\s*(.+):\s*(\d+(?:[,.]\d+)?)\s*(tỷ|triệu)\s*đồng\s*',el.get_text(' ',strip=True),re.I)
+        if not m or norm(m[1]) not in PRESS_TITLES:continue
+        n=vn_amount(m[2]+' '+m[3]);
+        if n:out.append(dict(title=m[1],release_year='2024',as_of='2024-12-20',revenue_vnd=str(n),original_value=m[2]+' '+m[3],currency='VND',source_url=url,source='PRESS',method='dated VietnamNet/BOV 2024 summary; rounded'))
+    return list({norm(r['title']):r for r in out}.values())
+
+def match(r,films):
+    # Exact normalized title and unique release year; Cinematone additionally needs VN date.
+    y=str(r.get('release_year',''));t=norm(r.get('title',''));d=r.get('release_date_vn','');director=norm(r.get('director',''))
+    found=[]
+    for f in films:
+        if 'VN' not in parts(f.get('country')) or t not in titles(f) or str(release_year(f) or '')!=y:continue
+        if director and director not in {norm(x) for x in parts(f.get('director'))}:continue
+        if d and f.get('release_date_vn') and d!=f['release_date_vn']:continue
+        found.append(f)
+    return found[0] if len(found)==1 else None
+
+def evidence(r,films,stamp):
+    f=match(r,films);status='review';reason='identity_unmatched' if not f else 'manual_date_or_scope_review'
+    if f and r.get('as_of') and r['source']=='CINEMATONE' and r.get('release_date_vn')==f.get('release_date_vn') and r.get('release_date_vn'):
+        status='verified';reason='exact title/year/VN release date'
+    # News summary uses exact title/year and a known VN release; no generic article extraction.
+    if f and r.get('as_of') and r['source']=='PRESS' and f.get('release_date_vn','')[:4]=='2024':status='verified';reason='exact title/year and dated VN summary'
+    return {**r,'evidence_id':'multi:'+key(r['source'],r['source_url'],norm(r['title']),r.get('as_of',''),r['revenue_vnd']),'film_id':f['film_id'] if f else '', 'status':status,'reason':reason,'captured_at':stamp,'scope':'VN','revenue_period':'total'}
+
+def publish_candidates(rows,films,old):
+    # Never replace existing revenue with a secondary source. Choose most recent eligible dated evidence for missing films.
+    known={r['film_id'] for r in latest_rows(old)};eligible={f['film_id']:f for f in films};out={};conflicts=set()
+    for r in rows:
+        if r.get('status') not in ('verified','approved') or not enabled(r.get('source','')) or r.get('film_id') not in eligible or r['film_id'] in known:continue
+        if r.get('scope')!='VN' or r.get('revenue_period')!='total' or not valid_url(r['source'],r.get('source_url','')):continue
+        d=parse_date(r.get('as_of',''));n=r.get('revenue_vnd','')
+        if not d or d>date.today().isoformat() or not re.fullmatch(r'\d{1,13}',str(n)) or not 0<int(n)<10**13:continue
+        fid=r['film_id'];f=eligible[fid]
+        if 'VN' not in parts(f.get('country')) or (f.get('release_date_vn') and d<f['release_date_vn']):continue
+        a=dict(snapshot_id='multi:'+key(r['evidence_id'],fid,d),film_id=fid,as_of=d,revenue_period='total',revenue_vnd=str(n),scope='VN',source_url=r['source_url'],captured_at=now())
+        if fid in out and d==out[fid]['as_of'] and n!=out[fid]['revenue_vnd']:conflicts.add(fid)
+        if fid not in out or d>out[fid]['as_of']:out[fid]=a
+    return [a for fid,a in out.items() if fid not in conflicts]
+
+def run(book,start,end,mode='discovery',fetchers=None):
+    stamp=now();films=read_rows(book,'FILMS');old=read_rows(book,'BOX_OFFICE');prior=read_rows(book,'REVENUE_EVIDENCE');state={r['state_id']:r for r in read_rows(book,'REVENUE_DISCOVERY_STATE')};candidates=[];stats=[]
+    known={r['film_id'] for r in latest_rows(old)}
+    def fetcher(s):return fetchers[s] if fetchers is not None else Fetcher(s)
+    def log(s,status,msg,n=0):stats.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=now(),source=s+'_140',status=status,rows_written=str(n),message=msg))
+    def eligible(f):return start<= (release_year(f) or 0)<=end
+    pool=[f for f in films if eligible(f)]
+    if mode!='reconcile':
+        if enabled('CINEMATONE'):
+            rows=[];attempted=0;errs=0;status='success';updates=[]
+            try:
+                get=fetcher('CINEMATONE');years=list(range(max(2018,start),end+1));years.sort(key=lambda y:(y!=2024,-y))
+                if years:
+                    # Stable year/page progress across runs; first historical run explicitly requested year range.
+                    cursor='cine:'+str(start)+':'+str(end);pos=int(state.get(cursor,{}).get('offset','0') or 0)%len(years);year=years[pos];url=CINE+f'/movies/nations/vietnam/{year}.htm';links=cine_links(get(url),url)
+                    if not links:raise PageError('year list has no film links')
+                    old_urls={r['url']:r for r in state.values() if r.get('url')};jobs=[]
+                    for u,t in links.items():
+                        matches=[f for f in pool if release_year(f)==year and norm(t) in titles(f) and 'VN' in parts(f.get('country'))]
+                        if len(matches)!=1 or matches[0]['film_id'] in known:continue
+                        prev=old_urls.get(u,{});due=prev.get('next_due','');
+                        if due and due>stamp:continue
+                        jobs.append((u,t))
+                    for u,t in jobs[:25 if mode=='discovery' else 12]:
+                        attempted+=1
+                        try:
+                            got=parse_cine(get(u),u);rows.extend(got);result='observed' if got else 'no_vn_table'
+                        except PageError as e:errs+=1;result=str(e)
+                        updates.append(dict(state_id='cine-url:'+key(u),url=u,updated_at=stamp,next_due=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat(timespec='seconds'),result=result))
+                    if len(jobs)<= (25 if mode=='discovery' else 12):updates.append(dict(state_id=cursor,offset=str((pos+1)%len(years)),updated_at=stamp,result='year_scanned'))
+            except (SourceStop,PageError,ValueError) as e:errs+=1;status='partial';log('CINEMATONE_STOP','partial',str(e))
+            upsert(book,'REVENUE_DISCOVERY_STATE',updates);candidates.extend(rows);log('CINEMATONE','partial' if errs else status,f'attempted={attempted}; candidates={len(rows)}; errors={errs}',len(rows))
+        if enabled('DOANHTHUPHIM'):
+            try:
+                rows=parse_dtp(fetcher('DOANHTHUPHIM')(DTP));candidates.extend(rows);log('DOANHTHUPHIM','success' if rows else 'partial',f'undated candidates={len(rows)}; review only',len(rows))
+            except (SourceStop,PageError) as e:log('DOANHTHUPHIM','partial',str(e))
+        if enabled('PRESS') and start<=2024<=end:
+            try:
+                rows=parse_press(fetcher('PRESS')(PRESS));candidates.extend(rows);log('PRESS','success' if rows else 'partial',f'2024 dated candidates={len(rows)}',len(rows))
+            except (SourceStop,PageError) as e:log('PRESS','partial',str(e))
+    for source in FLAGS:
+        if not enabled(source):log(source,'skipped','source not enabled; permission required')
+    fresh=[evidence(r,films,stamp) for r in candidates if start<=int(r.get('release_year','0'))<=end];prev={r['evidence_id']:r for r in prior};merged={**prev}
+    for r in fresh:
+        if prev.get(r['evidence_id'],{}).get('status') in ('approved','rejected'):continue
+        merged[r['evidence_id']]=r
+    # Reevaluate unmatched candidates without requiring a fresh fetch, preserve explicit reviewer decisions.
+    if mode=='reconcile':
+        for k,r in prev.items():
+            if r.get('status')=='review' and r.get('source') in FLAGS and enabled(r['source']):merged[k]=evidence(r,films,stamp)
+    changes=[r for k,r in merged.items() if r!=prev.get(k)];upsert(book,'REVENUE_EVIDENCE',changes)
+    snapshots=publish_candidates(list(merged.values()),pool,old);upsert(book,'BOX_OFFICE',snapshots);latest=latest_rows(old+snapshots);upsert(book,'BOX_OFFICE_LATEST',latest)
+    log('MULTI_REVENUE','success' if snapshots or not any(s['status']=='partial' for s in stats) else 'partial',f'range={start}-{end}; mode={mode}; candidates={len(fresh)}; new_films={len(snapshots)}; latest={len(latest)}',len(snapshots));upsert(book,'CRAWL_LOG',stats)
+    for s in stats:print(s['source'],s['status'],s['message'])
+    return len(snapshots)
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--mode',choices=['discovery','reconcile','live'],default='discovery');p.add_argument('--start',type=int,default=2018);p.add_argument('--end',type=int,default=date.today().year);a=p.parse_args()
+    if not 1800<=a.start<=a.end<=2100:p.error('invalid range')
+    b=spreadsheet();init_sheet(b);run(b,a.start,a.end,a.mode)
+if __name__=='__main__':main()

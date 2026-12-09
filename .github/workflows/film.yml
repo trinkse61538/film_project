@@ -8,15 +8,15 @@ on:
     inputs:
       mode:
         type: choice
-        options: [sync, backfill, enrich, coverage, boxoffice_backfill, import, init, preview]
+        options: [sync, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_live, import, init, preview]
         default: sync
       start_year:
         type: string
-        description: 'Release start year (backfill and boxoffice_backfill only)'
+        description: 'Release start year (backfill and revenue modes)'
         default: '2019'
       end_year:
         type: string
-        description: 'Release end year (backfill and boxoffice_backfill only)'
+        description: 'Release end year (backfill and revenue modes)'
         default: '2026'
 permissions:
   contents: read
@@ -39,6 +39,9 @@ jobs:
       TICKETBOX_ALLOWED: ${{ vars.TICKETBOX_ALLOWED }}
       DANAFF_ALLOWED: ${{ vars.DANAFF_ALLOWED }}
       PUBLIC_DATA_ALLOWED: ${{ vars.PUBLIC_DATA_ALLOWED }}
+      CINEMATONE_ALLOWED: ${{ vars.CINEMATONE_ALLOWED }}
+      DOANHTHUPHIM_ALLOWED: ${{ vars.DOANHTHUPHIM_ALLOWED }}
+      PRESS_REVENUE_ALLOWED: ${{ vars.PRESS_REVENUE_ALLOWED }}
       MODE: ${{ inputs.mode || 'sync' }}
       START_YEAR: ${{ inputs.start_year }}
       END_YEAR: ${{ inputs.end_year }}
@@ -63,6 +66,9 @@ jobs:
             import) python crawl.py --import-only ;;
             coverage) BOV_ALLOWED=false python coverage.py --mode coverage ;;
             boxoffice_backfill) python revenue.py --historical --start "$START_YEAR" --end "$END_YEAR" ;;
+            revenue_discovery) python multi_revenue.py --mode discovery --start "$START_YEAR" --end "$END_YEAR" ;;
+            revenue_reconcile) python multi_revenue.py --mode reconcile --start "$START_YEAR" --end "$END_YEAR" ;;
+            revenue_live) python revenue.py && python multi_revenue.py --mode live ;;
             backfill) BOV_ALLOWED=false python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
             *)
               if ! BOV_ALLOWED=false python crawl.py --max-pages 30; then
@@ -71,7 +77,7 @@ jobs:
               if ! BOV_ALLOWED=false python coverage.py --mode sync; then
                 echo "::warning::Coverage had errors; continuing revenue sync."
               fi
-              python revenue.py ;;
+              python revenue.py && python multi_revenue.py --mode live ;;
           esac
       - name: Export permitted data
         if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.PUBLIC_DATA_ALLOWED == 'true' && env.MODE != 'preview'

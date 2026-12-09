@@ -32,3 +32,9 @@ SCHEMA.update({
  'BOX_OFFICE_STATE': 'state_id next_page updated_at'.split(),
  'BOX_OFFICE_LATEST': 'film_id as_of revenue_vnd scope source_url captured_at snapshot_id'.split(),
 })
+
+# v1.4.0: private evidence and cursor, not exported to public JSON.
+SCHEMA.update({
+ 'REVENUE_EVIDENCE': 'evidence_id film_id title release_year release_date_vn director source source_url as_of revenue_vnd original_value currency fx scope revenue_period method status reason captured_at'.split(),
+ 'REVENUE_DISCOVERY_STATE': 'state_id url offset updated_at next_due result'.split(),
+})
