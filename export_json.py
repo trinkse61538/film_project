@@ -61,7 +61,7 @@ def build(book):
     result['crawl_log']=[{k:r.get(k,'') for k in ('source','status','started_at','finished_at','rows_written','message')} for r in logs][-30:][::-1]
     result['source_health']=source_health(logs)
     result['revenue_coverage']=revenue_coverage(result['films'],result['box_office_latest'])
-    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.4.0';return result
+    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.4.2';return result
 if __name__=='__main__':
     if os.getenv('PUBLIC_DATA_ALLOWED','').lower()!='true':raise SystemExit('Public data publication not enabled')
     out=Path('docs/data/database.json');out.parent.mkdir(exist_ok=True);out.write_text(json.dumps(build(spreadsheet()),ensure_ascii=False),encoding='utf-8')

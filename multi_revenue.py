@@ -17,7 +17,7 @@ from revenue import latest_rows, release_year
 CINE='https://cinematone.info'
 DTP='https://doanhthuphim.vn/tong-hop'
 PRESS='https://vietnamnet.vn/10-phim-viet-lo-nang-nhat-2024-canh-nong-khong-cuu-noi-doanh-thu-cham-day-2355405.html'
-AGENT='FilmOS/1.4.0 (https://film.khaitringuyen.com; public film data research)'
+AGENT='FilmOS/1.4.2 (https://film.khaitringuyen.com; public film data research)'
 FLAGS={'CINEMATONE':'CINEMATONE_ALLOWED','DOANHTHUPHIM':'DOANHTHUPHIM_ALLOWED','PRESS':'PRESS_REVENUE_ALLOWED'}
 HOSTS={'CINEMATONE':{'cinematone.info','www.cinematone.info'},'DOANHTHUPHIM':{'doanhthuphim.vn','www.doanhthuphim.vn'},'PRESS':{'vietnamnet.vn','www.vietnamnet.vn'}}
 class SourceStop(RuntimeError):pass
@@ -132,11 +132,14 @@ def parse_cine(html,url):
 
 def parse_dtp(html,url=DTP):
     s=soup_of(html);flat=' '.join(s.stripped_strings);out=[]
-    # Visible ranking cards have #rank YEAR title ĐD: director amount Chi tiết.
-    pat=r'#\s*\d+\s+((?:19|20)\d{2})\s+(.{1,180}?)\s*ĐD:\s*(.{1,100}?)\s+(?:(hơn|gần|khoảng)\s+)?(\d+(?:[,.]\d+)?)\s*(tỷ|triệu)\s*đồng\s+Chi tiết'
-    for m in re.finditer(pat,flat,re.I):
+    # Parse one ranked card at a time: adjacent HTML nodes may omit whitespace.
+    # Undated rankings never become published revenue without a dated review.
+    pat=r'^\s*((?:19|20)\d{2})\s*(.{1,180}?)\s*ĐD:\s*(.{1,100}?)\s*(?:(hơn|gần|khoảng)\s+)?(\d+(?:[,.]\d+)?)\s*(tỷ|triệu)\s*đồng\s*Chi\s*tiết'
+    for card in re.split(r'#\s*\d+\s*',flat)[1:]:
+        m=re.search(pat,card,re.I)
+        if not m:continue
         y,title,director,qual,n,unit=m.groups();amount=vn_amount(n+' '+unit)
-        if amount:out.append(dict(title=title.strip(),release_year=y,director=director.strip(),as_of='',revenue_vnd=str(amount),original_value=' '.join(x for x in (qual,n,unit) if x),currency='VND',source_url=url,source='DOANHTHUPHIM',method='undated ranking; manual date/scope review'))
+        if amount and title.strip() and director.strip():out.append(dict(title=title.strip(),release_year=y,director=director.strip(),as_of='',revenue_vnd=str(amount),original_value=' '.join(x for x in (qual,n,unit) if x),currency='VND',source_url=url,source='DOANHTHUPHIM',method='undated ranking; manual date/scope review'))
     return out
 
 PRESS_TITLES={'biet doi hot girl','doa hoa mong manh','domino loi thoat cuoi cung','cu li khong bao gio khoc','tra','an mang lau 4','sang den','b4s truoc gio yeu','mong vuot','mua he dep nhat'}
@@ -188,7 +191,7 @@ def run(book,start,end,mode='discovery',fetchers=None):
     stamp=now();films=read_rows(book,'FILMS');old=read_rows(book,'BOX_OFFICE');prior=read_rows(book,'REVENUE_EVIDENCE');state={r['state_id']:r for r in read_rows(book,'REVENUE_DISCOVERY_STATE')};candidates=[];stats=[]
     known={r['film_id'] for r in latest_rows(old)}
     def fetcher(s):return fetchers[s] if fetchers is not None else Fetcher(s)
-    def log(s,status,msg,n=0):stats.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=now(),source=s+'_140',status=status,rows_written=str(n),message=msg))
+    def log(s,status,msg,n=0):stats.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=now(),source=s+'_142',status=status,rows_written=str(n),message=msg))
     def eligible(f):return start<= (release_year(f) or 0)<=end
     pool=[f for f in films if eligible(f)]
     if mode!='reconcile':
@@ -197,23 +200,44 @@ def run(book,start,end,mode='discovery',fetchers=None):
             try:
                 get=fetcher('CINEMATONE');years=list(range(max(2018,start),end+1));years.sort(key=lambda y:(y!=2024,-y))
                 if years:
-                    # Stable year/page progress across runs; first historical run explicitly requested year range.
-                    cursor='cine:'+str(start)+':'+str(end);pos=int(state.get(cursor,{}).get('offset','0') or 0)%len(years);year=years[pos];url=CINE+f'/movies/nations/vietnam/{year}.htm';links=cine_links(get(url),url)
-                    if not links:raise PageError('year list has no film links')
-                    old_urls={r['url']:r for r in state.values() if r.get('url')};jobs=[]
-                    for u,t in links.items():
-                        matches=[f for f in pool if release_year(f)==year and norm(t) in titles(f) and 'VN' in parts(f.get('country'))]
-                        if len(matches)!=1 or matches[0]['film_id'] in known:continue
-                        prev=old_urls.get(u,{});due=prev.get('next_due','');
-                        if due and due>stamp:continue
-                        jobs.append((u,t))
-                    for u,t in jobs[:25 if mode=='discovery' else 12]:
-                        attempted+=1
-                        try:
-                            got=parse_cine(get(u),u);rows.extend(got);result='observed' if got else 'no_vn_table'
-                        except PageError as e:errs+=1;result=str(e)
-                        updates.append(dict(state_id='cine-url:'+key(u),url=u,updated_at=stamp,next_due=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat(timespec='seconds'),result=result))
-                    if len(jobs)<= (25 if mode=='discovery' else 12):updates.append(dict(state_id=cursor,offset=str((pos+1)%len(years)),updated_at=stamp,result='year_scanned'))
+                    # Continue through up to three year lists per run instead of wasting a run on an empty year.
+                    # Shared URL state prevents repeated detail requests across different manual year ranges.
+                    cursor='cine:'+str(start)+':'+str(end);pos=int(state.get(cursor,{}).get('offset','0') or 0)%len(years)
+                    old_urls={r['url']:r for r in state.values() if r.get('url')}
+                    budget=25 if mode=='discovery' else 12; year_cap=min(3,len(years)); scanned=0; unknown_attempted=0
+                    for step in range(year_cap):
+                        if attempted>=budget:break
+                        year=years[pos];url=CINE+f'/movies/nations/vietnam/{year}.htm'
+                        try:links=cine_links(get(url),url)
+                        except PageError as e:
+                            errs+=1;log('CINEMATONE_YEAR','partial',f'year={year}; {e}');pos=(pos+1)%len(years);updates.append(dict(state_id=cursor,offset=str(pos),updated_at=stamp,result='year_page_error'));continue
+                        if not links:
+                            errs+=1;log('CINEMATONE_YEAR','partial',f'year={year}; no film links');pos=(pos+1)%len(years);updates.append(dict(state_id=cursor,offset=str(pos),updated_at=stamp,result='year_no_links'));continue
+                        scanned+=1;matched_jobs=[];unknown_jobs=[]
+                        for u,t in links.items():
+                            # Title links can have a year suffix. The detail page remains the source of truth.
+                            label=re.sub(r'\s*\((?:19|20)\d{2}\)\s*$','',t).strip()
+                            matches=[f for f in pool if release_year(f)==year and norm(label) in titles(f) and 'VN' in parts(f.get('country'))]
+                            if len(matches)==1 and matches[0]['film_id'] in known:continue
+                            prev=old_urls.get(u,{});due=prev.get('next_due','')
+                            if due and due>stamp:continue
+                            if len(matches)==1:matched_jobs.append((u,t))
+                            else:unknown_jobs.append((u,t))
+                        # A small budget for unknown titles finds alias/missing-film evidence without inventing identities.
+                        jobs=matched_jobs+unknown_jobs[:max(0,5-unknown_attempted)]
+                        done=0
+                        for u,t in jobs[:max(0,budget-attempted)]:
+                            attempted+=1;done+=1
+                            if (u,t) in unknown_jobs:unknown_attempted+=1
+                            try:
+                                got=parse_cine(get(u),u);rows.extend(got);result='observed' if got else 'no_vn_table'
+                            except PageError as e:errs+=1;result=str(e)
+                            update=dict(state_id='cine-url:'+key(u),url=u,updated_at=stamp,next_due=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat(timespec='seconds'),result=result)
+                            updates.append(update);old_urls[u]=update
+                        # Preserve position if known matching jobs remain. Unknowns get a bounded rotating sample.
+                        if done<len(matched_jobs):break
+                        pos=(pos+1)%len(years);updates.append(dict(state_id=cursor,offset=str(pos),updated_at=stamp,result='year_scanned'))
+                    log('CINEMATONE_SCAN','success',f'years_scanned={scanned}; unknown_attempted={unknown_attempted}; cursor={pos}')
             except (SourceStop,PageError,ValueError) as e:errs+=1;status='partial';log('CINEMATONE_STOP','partial',str(e))
             upsert(book,'REVENUE_DISCOVERY_STATE',updates);candidates.extend(rows);log('CINEMATONE','partial' if errs else status,f'attempted={attempted}; candidates={len(rows)}; errors={errs}',len(rows))
         if enabled('DOANHTHUPHIM'):
@@ -233,7 +257,7 @@ def run(book,start,end,mode='discovery',fetchers=None):
     # Reevaluate unmatched candidates without requiring a fresh fetch, preserve explicit reviewer decisions.
     if mode=='reconcile':
         for k,r in prev.items():
-            if r.get('status')=='review' and r.get('source') in FLAGS and enabled(r['source']):merged[k]=evidence(r,films,stamp)
+            if r.get('status')=='review' and r.get('source') in FLAGS and enabled(r['source']) and start<=int(r.get('release_year') or 0)<=end:merged[k]=evidence(r,films,stamp)
     changes=[r for k,r in merged.items() if r!=prev.get(k)];upsert(book,'REVENUE_EVIDENCE',changes)
     snapshots=publish_candidates(list(merged.values()),pool,old);upsert(book,'BOX_OFFICE',snapshots);latest=latest_rows(old+snapshots);upsert(book,'BOX_OFFICE_LATEST',latest)
     log('MULTI_REVENUE','success' if snapshots or not any(s['status']=='partial' for s in stats) else 'partial',f'range={start}-{end}; mode={mode}; candidates={len(fresh)}; new_films={len(snapshots)}; latest={len(latest)}',len(snapshots));upsert(book,'CRAWL_LOG',stats)
