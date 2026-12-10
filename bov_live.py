@@ -81,8 +81,17 @@ class NewFetcher:
         if r.status_code in (401,403,429,451):raise Blocked('HTTP '+str(r.status_code))
         if r.status_code!=200:raise SourceError('HTTP '+str(r.status_code))
         if 'html' not in r.headers.get('Content-Type','').lower():raise SourceError('not HTML')
-        try:return r.content.decode('utf-8-sig')
+        try:html=r.content.decode('utf-8-sig')
         except UnicodeDecodeError:raise SourceError('invalid UTF-8')
+        # Only render a permitted successful public document, never after robots/access failure.
+        if enabled('BOV_BROWSER_ALLOWED') and not visible(html).find('h1') and 'dang tai' in norm(visible(html).get_text(' ',strip=True)):
+            from bov_browser import render_detail
+            time.sleep(self.delay)
+            try:html=render_detail(url,self.robot,AGENT)
+            except (Blocked,SourceError):raise
+            except Exception as exc:raise SourceError('browser initialization/render failed: '+type(exc).__name__) from exc
+            finally:self.last=time.monotonic()
+        return html
 
 def trusted_new(r):return str(r.get('snapshot_id','')).startswith('bov149:') and urlsplit(r.get('source_url','')).netloc=='boxofficevietnam.com'
 

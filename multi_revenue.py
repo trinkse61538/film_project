@@ -243,7 +243,7 @@ def run(book,start,end,mode='discovery',fetchers=None):
         if enabled('CINEMATONE'):
             rows=[];attempted=0;errs=0;status='success';updates=[]
             try:
-                get=fetcher('CINEMATONE');years=list(range(max(2018,start),end+1));years.sort(reverse=True)
+                get=fetcher('CINEMATONE');years=list(range(max(2013 if mode=='discovery' else 2018,start),end+1));years.sort(reverse=True)
                 if years:
                     # Continue through up to three year lists per run instead of wasting a run on an empty year.
                     # Shared URL state prevents repeated detail requests across different manual year ranges.
