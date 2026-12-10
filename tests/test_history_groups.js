@@ -11,3 +11,6 @@ assert.equal(t.sortRows(g,'change_vnd',-1)[0].film_id,'a');assert.equal(t.sortRo
 assert.equal(t.duplicateCandidates([{film_id:'1',title:'Chị Dâu',release_year:'2024'},{film_id:'2',title:'Chi Dau',release_year:'2024'},{film_id:'3',title:'Chị Dâu',release_year:'2025'}]).length,1);
 assert.equal(t.duplicateCandidates([{film_id:'1',title:'Mai',release_year:'2024',original_title:'Mai'}]).length,0);
 assert.match(t.signedMoney(-1000000000,'compact'),/^−1 tỷ$/);assert.equal(t.signedMoney(null,'full'),'—');console.log('14 history and duplicate assertions passed');
+assert.equal(t.revenueGroups([{...a,revenue_verification:'BOV cũ · cần xác minh kỳ'},{...b,revenue_verification:'BOV cũ · tổng tích lũy rõ'}])[0].change_vnd,null);
+assert.equal(t.revenueGroups([{...a,revenue_verification:'BOV cũ · cần xác minh kỳ'},{...b,revenue_verification:'BOV cũ · cần xác minh kỳ'}])[0].change_vnd,null);
+console.log('2 verification-aware history assertions passed');

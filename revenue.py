@@ -238,6 +238,9 @@ class PublicFetcher:
             if r.status_code!=200:raise SourceError('HTTP '+str(r.status_code))
             if 'html' not in r.headers.get('Content-Type','').lower():raise SourceError('not HTML')
             self.last_url=current
+            if isinstance(r.content,bytes):
+                try:return r.content.decode('utf-8-sig')
+                except UnicodeDecodeError:raise SourceError('invalid UTF-8 HTML')
             return r.text
 
 def latest_rows(rows):
@@ -250,7 +253,7 @@ def latest_rows(rows):
         if fid and (not old or (r['as_of'],r.get('captured_at',''))>(old['as_of'],old.get('captured_at',''))):latest[fid]=r
     return list(latest.values())
 
-def run(book,historical=False,fetch=None,t=None,year_range=None):
+def run(book,historical=False,fetch=None,t=None,year_range=None,strict_total=False):
     if year_range is not None and (not historical or not valid_range(*year_range)):
         raise ValueError('Invalid historical release year range')
     outside=0; unknown_year=0
@@ -362,11 +365,24 @@ def run(book,historical=False,fetch=None,t=None,year_range=None):
                         # Retain mapping for a different range or unfiltered scheduled sync.
                         # Do not mark the URL as successfully collected or delay its next_due.
                         continue
+                if strict_total:
+                    from bov_live import explicit_total, trusted_new
+                    r['amount']=explicit_total(body)
+                    # Never supersede a confirmed new-BOV lifetime observation with a legacy one.
+                    if any(x.get('film_id')==fid and trusted_new(x) for x in old):
+                        q.update(status='ok',priority='COLD',next_due=iso(t+timedelta(days=30)),last_error='new_bov_preferred');continue
                 if r['amount'] is None:
                     no_total+=1
                     pending.append(review('BOV131',r['title'],u,'Missing public total; verify before accepting',director=r['director'],dt=r['release_date_vn']))
                     q.update(status='review',priority='MISSING',next_due=iso(t+timedelta(days=7)),last_error='no_public_total');continue
                 sid=snap_id(fid,u,t)
+                if strict_total:
+                    prior=[x for x in old if x.get('film_id')==fid and x.get('source_url')==u and str(x.get('snapshot_id','')).startswith(('bov149hist:','bov149v1:')) and str(x.get('revenue_vnd','')).isdigit() and x.get('scope')=='VN' and x.get('revenue_period')=='total']
+                    prev=max(prior,key=lambda x:(x.get('as_of',''),x.get('captured_at','')),default=None)
+                    if prev and r['amount']<int(prev['revenue_vnd']):
+                        pending.append(review('BOV149',r['title'],u,'Lifetime decrease; manual review required',director=r['director'],dt=r['release_date_vn']))
+                        q.update(status='review',priority='WARM',next_due=iso(t+timedelta(days=2)),last_error='lifetime_decrease');continue
+                    sid='bov149hist:'+key(fid,u,day,which,r['amount'])
                 if sid not in ids:out.append(dict(snapshot_id=sid,film_id=fid,as_of=day,revenue_period='total',revenue_vnd=str(r['amount']),scope='VN',source_url=u,captured_at=iso(t if fixed else datetime.now(timezone.utc))));ids.add(sid)
                 group,seconds=cadence(f,t)
                 if u in hot:group,seconds='HOT',0
@@ -404,7 +420,7 @@ def main():
     b=spreadsheet();init_sheet(b);start=iso(datetime.now(timezone.utc));n=0
     if os.getenv('BOV_ALLOWED','').lower()!='true':status='skipped';msg='BOV_ALLOWED not true; no public-page crawl'
     else:
-        try:n,status,msg=run(b,a.historical,year_range=yr)
+        try:n,status,msg=run(b,a.historical,year_range=yr,strict_total=True)
         except (Blocked,requests.RequestException) as e:status='failed';msg=type(e).__name__+'; check robots/network'
     upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=start,finished_at=iso(datetime.now(timezone.utc)),source='BOV_REVENUE_144',status=status,rows_written=str(n),message=msg)])
     print(status,n,msg)
