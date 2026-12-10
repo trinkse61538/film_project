@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from bov_live import trusted_new
 from revenue import age_days
 from coverage import parts
+from revenue_analyst_export import public_evidence, lifecycle_states
 from revenue_lifecycle import report as lifecycle_report, SHEET as LIFECYCLE_SHEET
 PUBLIC = {
  'FILMS': 'film_id title original_title production_year release_year release_date_vn release_date_world country genres director cast production_companies distributor budget_vnd status source_url updated_at tmdb_id'.split(),
@@ -76,6 +77,7 @@ def build(book):
     result={k.lower():clean(read_rows(book,k), fields) for k,fields in PUBLIC.items()}
     for r in result['box_office']:r['revenue_verification']=revenue_verification(r)
     result['box_office_latest']=latest_rows(result['box_office'])
+    result['revenue_evidence']=public_evidence(read_rows(book,'REVENUE_EVIDENCE'),result['films'])
     result['market_events']=clean(read_rows(book,'MARKET_EVENTS'),'event_id title start_date source_url captured_at'.split())
     # Full filmography is indexed from credits; never confuse producers with production companies.
     by_id={f['film_id']:f for f in result['films']}
@@ -99,6 +101,7 @@ def build(book):
     result['crawl_log']=[{k:r.get(k,'') for k in ('source','status','started_at','finished_at','rows_written','message')} for r in logs][-30:][::-1]
     result['source_health']=source_health(logs)
     controls=read_rows(book,LIFECYCLE_SHEET)
+    result['revenue_lifecycle_states']=lifecycle_states(result['films'],result['box_office'],controls)
     result['revenue_lifecycle']=lifecycle_report(result['films'],result['box_office'],result['film_metadata'],controls,logs)
     result['revenue_freshness']=freshness(result['films'],result['box_office_latest'],result['box_office'],logs,controls=controls)
     result['revenue_coverage']=revenue_coverage(result['films'],result['box_office_latest'])
@@ -112,7 +115,7 @@ def build(book):
         if fid and x.get('status')=='linked' and v:first[fid]=min(v,first.get(fid,v))
     created={x.get('film_id') for x in discovery if x.get('film_id') and vn_date(x.get('created_at',''))==today}
     result['discovery_summary']={'new_films_today':len(created),'observations':len(discovery),'linked_films':len(first),'first_seen_today':sum(vn_date(v)==today for v in first.values()),'without_tmdb':sum(not tmdb_id(f) for f in result['films']), 'unresolved_observations':sum(x.get('status') in ('pending','review') for x in discovery),'upcoming':sum(f.get('release_date_vn','')>today for f in result['films'])}
-    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.5.1';return result
+    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.5.2';return result
 if __name__=='__main__':
     if os.getenv('PUBLIC_DATA_ALLOWED','').lower()!='true':raise SystemExit('Public data publication not enabled')
     out=Path('docs/data/database.json');out.parent.mkdir(exist_ok=True);out.write_text(json.dumps(build(spreadsheet()),ensure_ascii=False),encoding='utf-8')

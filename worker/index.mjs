@@ -1,10 +1,12 @@
-import {localPlan,execute,deepseekPlan,help,norm} from './query.mjs';
+import {localPlan,execute,deepseekPlan,help,norm,validatePlan,semanticPlan,isFollow} from './query.mjs';
 const reply=(body,status=200)=>new Response(body,{status,headers:{'content-type':'text/plain;charset=utf-8'}});
 const log=(stage,detail='')=>console.log(stage,detail); // Never log messages, identifiers, URLs containing tokens, or secrets.
 const day=()=>new Date(Date.now()+7*3600000).toISOString().slice(0,10);
 const stamp=db=>db.updated_at&&!isNaN(Date.parse(db.updated_at))?'\nDB: '+new Intl.DateTimeFormat('vi-VN',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Ho_Chi_Minh'}).format(new Date(db.updated_at))+' (VN)':'';
 const safeLimit=(v,d,max)=>/^\d+$/.test(String(v??''))?Math.min(max,Number(v)):d;
 const ttl=120*60*1000, dedupTTL=24*3600000;
+// Cache only validated plans, per sender and DB version. No raw chat stored.
+async function cacheKey(sender,version,q,context){if(!version)return null;const bytes=new TextEncoder().encode(JSON.stringify([sender,version,q,context||null]));return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');}
 async function loadDB(env){const r=await fetch(env.DATABASE_URL||'https://film.khaitringuyen.com/data/database.json',{headers:{accept:'application/json'},cf:{cacheTtl:30},signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('database_http_'+r.status);const db=await r.json();if(db.mode!=='live'||!Array.isArray(db.films))throw Error('database_not_live');return db;}
 async function send(env,chat,text){const r=await fetch('https://bot-api.zaloplatforms.com/bot'+env.ZALO_BOT_TOKEN.trim()+'/sendMessage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:chat,text:String(text).slice(0,1800)}),signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('zalo_http_'+r.status);const d=await r.json();if(!d.ok)throw Error('zalo_api_'+(Number(d.error_code)||'unknown'));}
 // Keep identities and conversation plans inside Cloudflare; AI sees only the current question and validated filters.
@@ -32,6 +34,12 @@ export class FilmState {
       plan=local;let reason='';
       // Do not send obvious personal information or out-of-scope questions to an external AI API.
       const blocked=/(?:[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d{9,}\b|\b(?:so dien thoai|mat khau|api key|bot token|cccd|dia chi nha|kinh phi|goi von|hop tac|luot ve|loi nhuan|thi phan|thang|quy|tet|ngoai tru)\b)/i.test(norm(text))||/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(text);
+      let cache=[],key=null;
+      if(!plan&&!blocked&&this.env.DEEPSEEK_API_KEY&&this.env.AI_ENABLED==='true'){
+        // Key incorporates the context to avoid reusing a plan for a different conversation state.
+        key=await cacheKey(sender,db.updated_at,text,isFollow(norm(text))?context?.plan:null);
+        if(key){cache=(await storage.get('plan_cache')||[]).filter(x=>t-x.at<ttl&&x.version===db.updated_at).slice(-31);const cached=cache.find(x=>x.key===key);const candidate=validatePlan(cached?.plan);if(candidate&&semanticPlan(text,candidate,context?.plan)){plan=candidate;log('ai_plan','cache_hit');}}
+      }
       if(!plan&&!blocked&&this.env.DEEPSEEK_API_KEY&&this.env.AI_ENABLED==='true'){
         const d=day(),quota=await storage.get('chat_quota')||{},used=quota.day===d?quota.n:0;
         if(used>=safeLimit(this.env.AI_CHAT_LIMIT,100,100))reason='Đã đạt giới hạn AI cho cuộc hội thoại hôm nay.';
@@ -42,7 +50,7 @@ export class FilmState {
           else{
             // Persist quota before provider call, even if it fails. Context is not raw chat history.
             await storage.put('chat_quota',{day:d,n:used+1});
-            try{plan=await deepseekPlan(text,context?.plan,this.env.DEEPSEEK_API_KEY);log('ai_plan',plan?'valid':'unsupported');if(!plan)reason='Chưa xác định được truy vấn phù hợp; không tự đổi sang danh sách toàn bộ phim.';}catch(e){reason='AI tạm thời không khả dụng.';log('ai_failed',/^deepseek_http_\d+$/.test(e.message)?e.message:'timeout_or_invalid');}
+            try{plan=await deepseekPlan(text,context?.plan,this.env.DEEPSEEK_API_KEY);log('ai_plan',plan?'valid':'unsupported');if(!plan)reason='Chưa xác định được truy vấn phù hợp; không tự đổi sang danh sách toàn bộ phim.';else if(key){cache=cache.filter(x=>x.key!==key);cache.push({key,at:t,version:db.updated_at,plan});await storage.put('plan_cache',cache.slice(-32));}}catch(e){reason='AI tạm thời không khả dụng.';log('ai_failed',/^deepseek_http_\d+$/.test(e.message)?e.message:'timeout_or_invalid');}
           }
         }
       }
@@ -63,7 +71,7 @@ export class FilmState {
 }
 export default {async fetch(request,env,ctx){
  const path=new URL(request.url).pathname;
- if(request.method==='GET'&&path==='/health')return reply('FilmOS webhook v1.5.1');
+ if(request.method==='GET'&&path==='/health')return reply('FilmOS webhook v1.5.2');
  if(request.method!=='POST'||path!=='/webhook')return reply('Not found',404);
  if(!env.ZALO_WEBHOOK_SECRET||!env.ZALO_BOT_TOKEN||env.PUBLIC_DATA_ALLOWED!=='true'||!env.FILM_STATE){log('not_configured');return reply('Not configured',503);}
  if(request.headers.get('X-Bot-Api-Secret-Token')!==env.ZALO_WEBHOOK_SECRET){log('forbidden');return reply('Forbidden',403);}

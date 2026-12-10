@@ -37,5 +37,5 @@ let sent=[];const m=new Map();const env={ZALO_BOT_TOKEN:'mock',AI_ENABLED:'false
 globalThis.fetch=async(u,o)=>{if(u.includes('/sendMessage')){sent.push(JSON.parse(o.body).text);return new Response('{"ok":true}')}if(u.includes('deepseek'))throw Error('must not call AI');return new Response(JSON.stringify(db));};
 const state=new FilmState({storage:{get:async k=>structuredClone(m.get(k)),put:async(k,v)=>m.set(k,structuredClone(v)),setAlarm:async()=>{}}},env);
 for(const [i,q] of ['film lâu đời nhất và mới nhất là film nào?','film có năm sản xuất lâu nhất là film nào','Doanh thu trung bình phim của Võ Thanh Hòa?'].entries()){const res=await state.fetch(new Request('https://internal/event',{method:'POST',body:JSON.stringify({chat:'test',sender:'s',id:String(i),text:q})}));eq(res.status,200);}
-match(sent[0],/1924/);match(sent[1],/Chưa có dữ liệu năm sản xuất/);match(sent[2],/75 tỷ đồng/);yes(sent.every(x=>x.length<=1800));eq(await (await worker.fetch(new Request('https://test/health'),{},{})).text(),'FilmOS webhook v1.5.1');
+match(sent[0],/1924/);match(sent[1],/Chưa có dữ liệu năm sản xuất/);match(sent[2],/75 tỷ đồng/);yes(sent.every(x=>x.length<=1800));eq(await (await worker.fetch(new Request('https://test/health'),{},{})).text(),'FilmOS webhook v1.5.2');
 console.log(`${checks} AI v1.5.1 assertions passed (synthetic DB + mocked DeepSeek/Zalo)`);
