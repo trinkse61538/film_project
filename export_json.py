@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from bov_live import trusted_new
 from revenue import age_days
 from coverage import parts
+from revenue_lifecycle import report as lifecycle_report, SHEET as LIFECYCLE_SHEET
 PUBLIC = {
  'FILMS': 'film_id title original_title production_year release_year release_date_vn release_date_world country genres director cast production_companies distributor budget_vnd status source_url updated_at tmdb_id'.split(),
  'BOX_OFFICE': 'snapshot_id film_id as_of revenue_period revenue_vnd tickets scope source_url captured_at'.split(),
@@ -49,18 +50,21 @@ def revenue_verification(r):
     if host=='boxofficevietnam.com':return 'BOV mới · chưa xác minh tự động'
     return 'Nguồn khác · theo mốc công bố'
 
-def freshness(films,latest,history,logs,now=None):
+def freshness(films,latest,history,logs,now=None,controls=()):
     t=now or datetime.now(timezone.utc)
-    active={f['film_id']:f for f in films if 'VN' in parts(f.get('country')) and (a:=age_days(f,t)) is not None and -14<=a<=90}
+    from revenue_lifecycle import control_index, classify, LIVE
+    ci=control_index(controls);by={r['film_id']:r for r in latest}
+    active={f['film_id']:f for f in films if classify(f,by.get(f['film_id']),ci.get(f['film_id'],{}),t) in LIVE}
     by={r['film_id']:r for r in latest}; stale=[];fresh=0
-    def recent(r):
-        try:return 0<=(t-datetime.fromisoformat(r['captured_at'])).total_seconds()<=15*3600
+    def recent(r,hours):
+        try:return 0<=(t-datetime.fromisoformat(r['captured_at'])).total_seconds()<=hours*3600
         except (KeyError,ValueError,TypeError):return False
     for fid,f in active.items():
         r=by.get(fid,{})
         verified=trusted_new(r) or str(r.get('snapshot_id','')).startswith('bov149v1:')
-        if verified and recent(r):fresh+=1
-        else:stale.append(dict(film_id=fid,title=f.get('title',''),captured_at=r.get('captured_at',''),verification=revenue_verification(r) if r else 'Chưa có doanh thu',reason='Quá 15 giờ' if verified else 'Chưa có tổng BOV được kiểm tra theo v1.4.9'))
+        hours=27 if classify(f,r,ci.get(fid,{}),t)=='cooling' else 15
+        if verified and recent(r,hours):fresh+=1
+        else:stale.append(dict(film_id=fid,title=f.get('title',''),captured_at=r.get('captured_at',''),verification=revenue_verification(r) if r else 'Chưa có doanh thu',reason=f'Quá {hours} giờ' if verified else 'Chưa có tổng BOV được kiểm tra theo v1.4.9'))
     sources=[]
     for src,predicate in [('BOV_LIVE_NEW_149',trusted_new),('BOV_LIVE_LEGACY_149',lambda r:str(r.get('snapshot_id','')).startswith('bov149v1:'))]:
         runs=[r for r in logs if r.get('source')==src];last=max(runs,key=lambda r:r.get('finished_at',''),default={})
@@ -94,7 +98,9 @@ def build(book):
     logs=read_rows(book,'CRAWL_LOG')
     result['crawl_log']=[{k:r.get(k,'') for k in ('source','status','started_at','finished_at','rows_written','message')} for r in logs][-30:][::-1]
     result['source_health']=source_health(logs)
-    result['revenue_freshness']=freshness(result['films'],result['box_office_latest'],result['box_office'],logs)
+    controls=read_rows(book,LIFECYCLE_SHEET)
+    result['revenue_lifecycle']=lifecycle_report(result['films'],result['box_office'],result['film_metadata'],controls,logs)
+    result['revenue_freshness']=freshness(result['films'],result['box_office_latest'],result['box_office'],logs,controls=controls)
     result['revenue_coverage']=revenue_coverage(result['films'],result['box_office_latest'])
     discovery=read_rows(book,'FILM_DISCOVERY'); today=datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).date().isoformat()
     def vn_date(v):
@@ -106,7 +112,7 @@ def build(book):
         if fid and x.get('status')=='linked' and v:first[fid]=min(v,first.get(fid,v))
     created={x.get('film_id') for x in discovery if x.get('film_id') and vn_date(x.get('created_at',''))==today}
     result['discovery_summary']={'new_films_today':len(created),'observations':len(discovery),'linked_films':len(first),'first_seen_today':sum(vn_date(v)==today for v in first.values()),'without_tmdb':sum(not tmdb_id(f) for f in result['films']), 'unresolved_observations':sum(x.get('status') in ('pending','review') for x in discovery),'upcoming':sum(f.get('release_date_vn','')>today for f in result['films'])}
-    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.4.11';return result
+    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.5.0';return result
 if __name__=='__main__':
     if os.getenv('PUBLIC_DATA_ALLOWED','').lower()!='true':raise SystemExit('Public data publication not enabled')
     out=Path('docs/data/database.json');out.parent.mkdir(exist_ok=True);out.write_text(json.dumps(build(spreadsheet()),ensure_ascii=False),encoding='utf-8')

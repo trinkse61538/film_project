@@ -41,3 +41,6 @@ SCHEMA.update({
 
 # v1.4.3: source-level discovery queue; not exported verbatim.
 SCHEMA['FILM_DISCOVERY']='discovery_id source source_url title release_date_vn director genres runtime_minutes first_seen last_checked next_due status film_id reason country tmdb_checked_at linked_at created_at'.split()
+
+# v1.5.0: private manual review; public export exposes only derived lifecycle state.
+SCHEMA['REVENUE_LIFECYCLE']='film_id title release_date_vn snapshot_id decision final_evidence_url notes'.split()

@@ -95,8 +95,8 @@ class NewFetcher:
 
 def trusted_new(r):return str(r.get('snapshot_id','')).startswith('bov149:') and urlsplit(r.get('source_url','')).netloc=='boxofficevietnam.com'
 
-def candidates(films,maps,old,now):
-    hot={f['film_id']:f for f in films if 'VN' in parts(f.get('country')) and (a:=age_days(f,now)) is not None and -14<=a<=90}
+def candidates(films,maps,old,now,watch_ids=()):
+    hot={f['film_id']:f for f in films if 'VN' in parts(f.get('country')) and (f['film_id'] in watch_ids or ((a:=age_days(f,now)) is not None and -14<=a<=90))}
     mapping={}
     for r in maps:
         if r.get('film_id') in hot and r.get('status') in ('verified','manual_approved') and (u:=new_url(r.get('source_url',''))):mapping.setdefault(r['film_id'],set()).add(u)
@@ -110,9 +110,16 @@ def candidates(films,maps,old,now):
             if new_url(u) and candidate_ids(u,idx)=={fid}:out.append((fid,u))
     return out
 
-def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None):
+def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smart=False):
     t=now or datetime.now(timezone.utc);day,period=slot(t);stamp=iso(t)
-    films=read_rows(book,'FILMS');old=read_rows(book,'BOX_OFFICE');maps=read_rows(book,'BOX_OFFICE_MAPPING');states={r['state_id']:r for r in read_rows(book,'REVENUE_DISCOVERY_STATE')};jobs=candidates(films,maps,old,t)
+    films=read_rows(book,'FILMS');old=read_rows(book,'BOX_OFFICE');maps=read_rows(book,'BOX_OFFICE_MAPPING');states={r['state_id']:r for r in read_rows(book,'REVENUE_DISCOVERY_STATE')}
+    if smart:
+        from revenue_lifecycle import SHEET,control_index,live_due
+        controls=control_index(read_rows(book,SHEET));watch={fid for fid,c in controls.items() if c.get('decision')=='watch'}
+        jobs=candidates(films,maps,old,t,watch);by={f['film_id']:f for f in films};before=len(jobs)
+        jobs=[(fid,u) for fid,u in jobs if only_film or live_due(by[fid],old,controls.get(fid,{}),t)]
+        print(f'LIFECYCLE_LIVE_FILTER_150 eligible={len(jobs)}; already_observed={before-len(jobs)}')
+    else:jobs=candidates(films,maps,old,t)
     if only_film:jobs=[j for j in jobs if j[0]==only_film]
     ids={r.get('snapshot_id') for r in old};known_new={r['film_id'] for r in old if trusted_new(r)};out=[];stats=[];done=set();nleft=min(48,max(1,limit))
     def state_id(u):return 'bov149:'+key(u)
@@ -173,5 +180,12 @@ def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None):
     return out,stats
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--film-id');p.add_argument('--limit',type=int,default=48);a=p.parse_args();b=spreadsheet();init_sheet(b);run(b,limit=a.limit,only_film=a.film_id)
+    p=argparse.ArgumentParser();p.add_argument('--film-id');p.add_argument('--smart',action='store_true');p.add_argument('--limit',type=int,default=48);a=p.parse_args();b=spreadsheet();init_sheet(b)
+    start=datetime.now(timezone.utc);out,logs=run(b,limit=a.limit,only_film=a.film_id,smart=a.smart)
+    if os.getenv('GITHUB_EVENT_NAME')=='schedule' and os.getenv('FILMOS_SCHEDULE')=='17 0,12 * * *':
+        from revenue_lifecycle import local_now
+        local=local_now(start);expected=local.replace(hour=19 if local.hour>=19 else 7,minute=17,second=0,microsecond=0)
+        if expected<=local and local-expected<=timedelta(hours=6):
+            states={r['status'] for r in logs};status='success' if states=={'success'} or ('success' in states and states<={'success','skipped'}) else 'partial' if states&{'success','partial'} else 'failed' if 'failed' in states else 'skipped'
+            upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=iso(start),finished_at=iso(datetime.now(timezone.utc)),source='LIFECYCLE_LIVE_150',status=status,rows_written=str(len(out)),message='slot='+expected.strftime('%Y-%m-%d %H:%M')+'; scheduled attempt; see BOV_LIVE logs')])
 if __name__=='__main__':main()

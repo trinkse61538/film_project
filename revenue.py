@@ -253,12 +253,18 @@ def latest_rows(rows):
         if fid and (not old or (r['as_of'],r.get('captured_at',''))>(old['as_of'],old.get('captured_at',''))):latest[fid]=r
     return list(latest.values())
 
-def run(book,historical=False,fetch=None,t=None,year_range=None,strict_total=False):
+def run(book,historical=False,fetch=None,t=None,year_range=None,strict_total=False,smart=False,live_fallback=False):
     if year_range is not None and (not historical or not valid_range(*year_range)):
         raise ValueError('Invalid historical release year range')
     outside=0; unknown_year=0
     fixed=t is not None;t=t or datetime.now(timezone.utc);stamp=iso(t);day,which=slot(t)
     fetch=fetch or PublicFetcher();films={f['film_id']:f for f in read_rows(book,'FILMS')};old=read_rows(book,'BOX_OFFICE');ids={r['snapshot_id'] for r in old};queue={r['source_url']:r for r in read_rows(book,'BOX_OFFICE_QUEUE') if movie_url(BOV,r['source_url'])==r['source_url']};mapping={r['source_url']:r for r in read_rows(book,'BOX_OFFICE_MAPPING') if movie_url(BOV,r['source_url'])==r['source_url']};state={r['state_id']:r for r in read_rows(book,'BOX_OFFICE_STATE')};changes={};pending=[];out=[];maps=[];hot=set();errors=0;status='success';pages=0
+    if smart:
+        from revenue_lifecycle import historical_eligible, latest_by_id, control_index, live_due, SHEET
+        lifecycle_latest=latest_by_id(old); controls=control_index(read_rows(book,SHEET))
+        def lifecycle_due(f):
+            fid=f['film_id'];c=controls.get(fid,{})
+            return historical_eligible(f,lifecycle_latest.get(fid),c,t) or (live_fallback and live_due(f,old,c,t))
     def add(u):
         if u and u not in queue:queue[u]=changes[u]=dict(queue_id='bov:'+key(u),source_url=u,discovered_at=stamp,status='pending',attempts='0',priority='MISSING')
     index=slug_index(films.values()); archive_members=set(); discovered=0; foreign=0; no_total=0; unmatched=0; repeats=0; reverse_attempts=0; reverse_added=0; attempted=0; redirects=0; aliases=0
@@ -309,7 +315,21 @@ def run(book,historical=False,fetch=None,t=None,year_range=None,strict_total=Fal
             if page==1:break
         preferred={u for u in queue if candidate_ids(u,index) or u in archive_members or u in seed_urls}
         priority_missing={u for u in queue if any(fid not in known_ids and (release_year(films.get(fid,{})) or 0)>=t.astimezone(TZ).year-2 for fid in candidate_ids(u,index))}
-        jobs=select_jobs(queue,mapping,films,hot,t,70 if historical else 48,ids,year_range,preferred,priority_missing)
+        eligible_queue=queue
+        if smart:
+            def eligible_url(u):
+                m=mapping.get(u,{})
+                if m.get('status') in ('verified','manual_approved') and m.get('film_id') in films:
+                    fid=m['film_id']
+                else:
+                    matches=candidate_ids(u,index)
+                    if len(matches)!=1:return True # unknown pages remain discovery candidates
+                    fid=next(iter(matches))
+                    if fid not in films:return True
+                return lifecycle_due(films[fid])
+            eligible_queue={u:q for u,q in queue.items() if due(q,t) and eligible_url(u)}
+            print(f'LIFECYCLE_BACKFILL_150 eligible={len(eligible_queue)}; deferred={len(queue)-len(eligible_queue)}')
+        jobs=select_jobs(eligible_queue,mapping,films,hot if not smart else set(),t,70 if historical else 48,ids,year_range,preferred,priority_missing)
         for u in jobs:
             if queue[u].get('status')=='alias' or (mapping.get(u,{}).get('film_id') and snap_id(mapping[u]['film_id'],u,t) in ids):continue
             attempted+=1
@@ -365,6 +385,8 @@ def run(book,historical=False,fetch=None,t=None,year_range=None,strict_total=Fal
                         # Retain mapping for a different range or unfiltered scheduled sync.
                         # Do not mark the URL as successfully collected or delay its next_due.
                         continue
+                if smart and not lifecycle_due(f):
+                    q.update(status='ok',priority='COLD',next_due=iso(t+timedelta(days=30)),last_error='lifecycle_deferred');continue
                 if strict_total:
                     from bov_live import explicit_total, trusted_new
                     r['amount']=explicit_total(body)
@@ -412,7 +434,8 @@ def run(book,historical=False,fetch=None,t=None,year_range=None,strict_total=Fal
     return len(out),status,f'range={scope}; outside={outside}; unknown_year={unknown_year}; coverage={len(matched&eligible)}/{len(eligible)}; VN_date_coverage={len(matched&theatrical)}/{len(theatrical)}; slot={day} {which}; archive_pages={pages}; snapshots={len(out)}; slug_candidates={discovered}; reverse_added={reverse_added}; foreign={foreign}; unmatched={unmatched}; no_total={no_total}; repeated_pages={repeats}; attempted={attempted}; redirects={redirects}; aliases={aliases}; mapped={len(mapping)}; queue={len(queue)}; review={len(pending)}; errors={errors}; latest={len(latest)}; as_of=observation date, not source timestamp'
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--historical',action='store_true');p.add_argument('--start',type=int);p.add_argument('--end',type=int);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--historical',action='store_true');p.add_argument('--smart',action='store_true');p.add_argument('--live-fallback',action='store_true');p.add_argument('--start',type=int);p.add_argument('--end',type=int);a=p.parse_args()
+    if a.live_fallback and not a.smart:p.error('--live-fallback requires --smart')
     yr=None
     if a.start is not None or a.end is not None:
         if not a.historical or not valid_range(a.start,a.end):p.error('--start and --end require --historical and an ordered range 1800–2100')
@@ -420,7 +443,7 @@ def main():
     b=spreadsheet();init_sheet(b);start=iso(datetime.now(timezone.utc));n=0
     if os.getenv('BOV_ALLOWED','').lower()!='true':status='skipped';msg='BOV_ALLOWED not true; no public-page crawl'
     else:
-        try:n,status,msg=run(b,a.historical,year_range=yr,strict_total=True)
+        try:n,status,msg=run(b,a.historical,year_range=yr,strict_total=True,smart=a.smart,live_fallback=a.live_fallback)
         except (Blocked,requests.RequestException) as e:status='failed';msg=type(e).__name__+'; check robots/network'
     upsert(b,'CRAWL_LOG',[dict(run_id=str(uuid.uuid4()),started_at=start,finished_at=iso(datetime.now(timezone.utc)),source='BOV_REVENUE_144',status=status,rows_written=str(n),message=msg)])
     print(status,n,msg)
