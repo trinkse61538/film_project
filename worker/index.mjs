@@ -31,7 +31,7 @@ export class FilmState {
     }else{
       plan=local;let reason='';
       // Do not send obvious personal information or out-of-scope questions to an external AI API.
-      const blocked=/(?:[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d{9,}\b|\b(?:so dien thoai|mat khau|api key|bot token|cccd|dia chi nha|kinh phi|goi von|hop tac|luot ve|loi nhuan|thi phan|trung binh|thang|quy|tet|ngoai tru)\b)/i.test(norm(text))||/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(text);
+      const blocked=/(?:[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d{9,}\b|\b(?:so dien thoai|mat khau|api key|bot token|cccd|dia chi nha|kinh phi|goi von|hop tac|luot ve|loi nhuan|thi phan|thang|quy|tet|ngoai tru)\b)/i.test(norm(text))||/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(text);
       if(!plan&&!blocked&&this.env.DEEPSEEK_API_KEY&&this.env.AI_ENABLED==='true'){
         const d=day(),quota=await storage.get('chat_quota')||{},used=quota.day===d?quota.n:0;
         if(used>=safeLimit(this.env.AI_CHAT_LIMIT,100,100))reason='Đã đạt giới hạn AI cho cuộc hội thoại hôm nay.';
@@ -42,10 +42,12 @@ export class FilmState {
           else{
             // Persist quota before provider call, even if it fails. Context is not raw chat history.
             await storage.put('chat_quota',{day:d,n:used+1});
-            try{plan=await deepseekPlan(text,context?.plan,this.env.DEEPSEEK_API_KEY);log('ai_plan',plan?'valid':'unsupported');}catch(e){reason='AI tạm thời không khả dụng.';log('ai_failed',/^deepseek_http_\d+$/.test(e.message)?e.message:'timeout_or_invalid');}
+            try{plan=await deepseekPlan(text,context?.plan,this.env.DEEPSEEK_API_KEY);log('ai_plan',plan?'valid':'unsupported');if(!plan)reason='Chưa xác định được truy vấn phù hợp; không tự đổi sang danh sách toàn bộ phim.';}catch(e){reason='AI tạm thời không khả dụng.';log('ai_failed',/^deepseek_http_\d+$/.test(e.message)?e.message:'timeout_or_invalid');}
           }
         }
       }
+      if(!plan&&!reason&&this.env.AI_ENABLED!=='true')reason='AI chưa được bật; các câu hỏi cơ bản vẫn hoạt động.';
+      if(!plan&&!reason&&!this.env.DEEPSEEK_API_KEY)reason='Chưa cấu hình DeepSeek API Key.';
       if(plan){log(local?'local_query':'ai_query',plan.intent);result=execute(plan,db);}else result={text:(reason?reason+'\n':'')+'FilmOS chưa hỗ trợ hoặc chưa hiểu câu hỏi này. Thử /help, /film <tên phim>, hoặc hỏi số phim theo năm.'};
     }
    }
@@ -61,7 +63,7 @@ export class FilmState {
 }
 export default {async fetch(request,env,ctx){
  const path=new URL(request.url).pathname;
- if(request.method==='GET'&&path==='/health')return reply('FilmOS webhook v1.3.4');
+ if(request.method==='GET'&&path==='/health')return reply('FilmOS webhook v1.5.1');
  if(request.method!=='POST'||path!=='/webhook')return reply('Not found',404);
  if(!env.ZALO_WEBHOOK_SECRET||!env.ZALO_BOT_TOKEN||env.PUBLIC_DATA_ALLOWED!=='true'||!env.FILM_STATE){log('not_configured');return reply('Not configured',503);}
  if(request.headers.get('X-Bot-Api-Secret-Token')!==env.ZALO_WEBHOOK_SECRET){log('forbidden');return reply('Forbidden',403);}

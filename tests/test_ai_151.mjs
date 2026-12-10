@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import worker,{FilmState} from '../worker/index.mjs';
+import {localPlan,validatePlan,execute,semanticPlan,deepseekPlan,revenueMap} from '../worker/query.mjs';
+const now=new Date(Date.now()+7*3600000).toISOString().slice(0,10), year=Number(now.slice(0,4));
+const film=(id,title,release_year,other={})=>({film_id:id,title,release_year:String(release_year),source_url:`https://example.org/${id}`,...other});
+const row=(film_id,revenue_vnd,other={})=>({film_id,revenue_vnd,scope:'VN',revenue_period:'total',as_of:'2025-01-01',source_url:`https://vnexpress.net/${film_id}`,...other});
+const db={mode:'live',updated_at:'2026-12-10T04:13:00Z',films:[film('old','Một đồng kẽm tậu được ngựa',1924),film('a','Mai',2024,{director:'Trấn Thành',cast:'Thái Hòa',genres:'Tình cảm'}),film('b','Phim B',2025,{director:'Võ Thanh Hòa',cast:'Thái Hòa',genres:'Kinh dị'}),film('c','Phim C',2025,{director:'Võ Thanh Hòa',genres:'Kinh dị'}),film('d','Phim thiếu',2025,{director:'Võ Thanh Hòa',cast:'Thái Hòa'}),film('new','Phim gần đây',year,{release_date_vn:now}),film('future','Phim tương lai',year+1),film('unknown','Không rõ năm',''),film('z','Phim 0 đồng',2023)],box_office:[row('a',150e9),row('b',100e9,{source_url:'https://v1.boxofficevietnam.com/movie/b/',revenue_verification:'BOV cũ · cần xác minh kỳ'}),row('c',50e9),row('c',99e9,{scope:'WORLD'}),row('d',999e9,{revenue_period:'daily'}),row('z',0),row('b',1e9,{as_of:'2024-01-01'})]};
+let checks=0;const eq=(a,b)=>{assert.equal(a,b);checks++};const match=(a,b)=>{assert.match(a,b);checks++};const not=(a,b)=>{assert.doesNotMatch(a,b);checks++};const yes=x=>{assert.ok(x);checks++};
+function ask(q,context,d=db){const p=localPlan(q,d,context);yes(p&&!p.command);return {p,...execute(p,d)};}
+let r=ask('film lâu đời nhất và mới nhất là film nào?');eq(r.p.operation,'both');match(r.text,/Một đồng kẽm tậu được ngựa \(1924\)/);match(r.text,/Phim gần đây/);not(r.text,/Phim tương lai/);match(r.text,/không khẳng định ngày chiếu chính xác/);
+r=ask('film có năm sản xuất lâu nhất là film nào');eq(r.p.sort_by,'production_year');match(r.text,/Chưa có dữ liệu năm sản xuất/);not(r.text,/Phim tương lai|Tìm thấy 9 phim/);
+const withProd={...db,films:db.films.map(f=>({...f,production_year:f.film_id==='a'?'2022':f.film_id==='c'?'2021':''}))};r=ask('film có năm sản xuất lâu nhất là film nào',null,withProd);match(r.text,/Phim C \(2021\)/);not(r.text,/Mai \(2024\)/);
+r=ask('10 phim Việt có doanh thu thấp nhất');eq(r.p.result_limit,10);yes(r.text.indexOf('Phim 0 đồng')<r.text.indexOf('Phim C'));not(r.text,/Phim thiếu/);match(r.text,/Box Office Vietnam \(cũ\)/);match(r.text,/cần xác minh kỳ/);
+r=ask('Có bao nhiêu phim vượt 100 tỷ?');eq(r.p.revenue_min_op,'gt');match(r.text,/Tìm thấy 1 phim/);
+r=ask('Phim nào có doanh thu từ 50 đến 100 tỷ?');eq(r.p.revenue_min,50e9);eq(r.p.revenue_max,100e9);match(r.text,/Phim B/);match(r.text,/Phim C/);not(r.text,/Mai|Phim 0 đồng/);
+r=ask('Phim nào có doanh thu dưới 100 tỷ');match(r.text,/Phim C/);not(r.text,/Phim B|Mai/);
+r=ask('phim nào có doanh thu trên 50 tỷ và dưới 100 tỷ');match(r.text,/0 phim/);not(r.text,/Phim B|Phim C/);
+r=ask('Phim kinh dị nào doanh thu cao nhất?');match(r.text,/Phim B/);not(r.text,/Mai|Phim C/);
+r=ask('Doanh thu trung bình phim của Võ Thanh Hòa?');match(r.text,/75 tỷ đồng/);match(r.text,/2\/3 phim có số liệu/);
+r=ask('Tổng doanh thu phim Việt năm 2025?');match(r.text,/150 tỷ đồng/);match(r.text,/2\/3 phim/);match(r.text,/Không phải tổng toàn thị trường/);
+r=ask('Trung vị doanh thu phim năm 2025');match(r.text,/75 tỷ đồng/);
+r=ask('Nguồn doanh thu của phim Mai là gì?');match(r.text,/VnExpress/);match(r.text,/150 tỷ đồng/);not(r.text,/Phim B/);
+r=ask('Năm nào có nhiều phim nhất?');match(r.text,/2025: 3 phim/);
+const prior=localPlan('/revenue 2025',db);r=ask('Trong số phim trên, phim nào có diễn viên Thái Hòa?',prior);eq(r.p.revenue_presence,'known');match(r.text,/Phim B/);not(r.text,/Mai|Phim thiếu|Phim C/);
+eq(localPlan('Trong số phim trên, phim nào có diễn viên Thái Hòa?',db).command,'no_context');
+eq(validatePlan({intent:'extreme',operation:'sum',sort_by:'release_year'}),null);eq(validatePlan({intent:'list',revenue_min:'100 tỷ'}),null);eq(validatePlan({intent:'list',filters:[{role:'sql',term:'foo'}]}),null);eq(validatePlan({intent:'list',sort_by:'script'}),null);eq(validatePlan({intent:'list',revenue_min:100,revenue_max:50}),null);
+eq(semanticPlan('film lâu đời nhất và mới nhất là film nào?',validatePlan({intent:'list'})),false);eq(semanticPlan('film có năm sản xuất lâu nhất là film nào',validatePlan({intent:'extreme',sort_by:'release_year',operation:'min',released_only:true})),false);
+eq(semanticPlan('Phim nào có doanh thu từ 50 đến 100 tỷ?',validatePlan({intent:'revenue_list'})),false);eq(semanticPlan('Doanh thu trung bình phim năm 2025?',validatePlan({intent:'aggregate',operation:'sum',year_from:2025})),false);
+eq(semanticPlan('Trong số phim trên, phim nào có diễn viên Thái Hòa?',validatePlan({intent:'list',role:'cast',terms:['Thái Hòa']}),prior),false);
+const plan=validatePlan({intent:'rank',group_by:'director',metric:'count',revenue_min:50e9,revenue_min_op:'gte'});match(execute(plan,db).text,/Võ Thanh Hòa: 2 phim/);
+const latest={...db,box_office_latest:[row('a',200e9)]};eq(revenueMap(latest).size,1);eq(revenueMap(latest).get('a').revenue_vnd,200e9);
+let aiCalls=0;const mockAI=raw=>async()=>{aiCalls++;return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(raw)}}]}))};
+eq(await deepseekPlan('film lâu đời nhất và mới nhất là film nào?',null,'mock',mockAI({intent:'list'})),null);
+const planned=await deepseekPlan('Đạo diễn nào có nhiều phim vượt 50 tỷ nhất?',null,'mock',mockAI({intent:'rank',group_by:'director',metric:'count',revenue_min:50e9,revenue_min_op:'gt'}));yes(planned);match(execute(planned,db).text,/Võ Thanh Hòa: 1 phim/);
+// Webhook/DO tests: two original failure questions work with AI unavailable; permissions unchanged.
+let sent=[];const m=new Map();const env={ZALO_BOT_TOKEN:'mock',AI_ENABLED:'false',AI_CHAT_LIMIT:'100'};
+globalThis.fetch=async(u,o)=>{if(u.includes('/sendMessage')){sent.push(JSON.parse(o.body).text);return new Response('{"ok":true}')}if(u.includes('deepseek'))throw Error('must not call AI');return new Response(JSON.stringify(db));};
+const state=new FilmState({storage:{get:async k=>structuredClone(m.get(k)),put:async(k,v)=>m.set(k,structuredClone(v)),setAlarm:async()=>{}}},env);
+for(const [i,q] of ['film lâu đời nhất và mới nhất là film nào?','film có năm sản xuất lâu nhất là film nào','Doanh thu trung bình phim của Võ Thanh Hòa?'].entries()){const res=await state.fetch(new Request('https://internal/event',{method:'POST',body:JSON.stringify({chat:'test',sender:'s',id:String(i),text:q})}));eq(res.status,200);}
+match(sent[0],/1924/);match(sent[1],/Chưa có dữ liệu năm sản xuất/);match(sent[2],/75 tỷ đồng/);yes(sent.every(x=>x.length<=1800));eq(await (await worker.fetch(new Request('https://test/health'),{},{})).text(),'FilmOS webhook v1.5.1');
+console.log(`${checks} AI v1.5.1 assertions passed (synthetic DB + mocked DeepSeek/Zalo)`);
