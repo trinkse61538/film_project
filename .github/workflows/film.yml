@@ -10,7 +10,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, lifecycle_sync, export_analysis, smart_backfill, revenue_live, bov_live_probe, import, init, preview]
+        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, bov_live_probe, import, init, preview]
         default: sync
       start_year:
         type: string
@@ -105,6 +105,8 @@ jobs:
             revenue_completion) python revenue_completion.py --start "$START_YEAR" --end "$END_YEAR" && python press_expansion.py --start "$START_YEAR" --end "$END_YEAR" ;;
             press_expansion) python press_expansion.py --start "$START_YEAR" --end "$END_YEAR" ;;
             revenue_expand) python revenue_expand.py --start "$START_YEAR" --end "$END_YEAR" ;;
+            historical_mining) python historical_mining.py --start "$START_YEAR" --end "$END_YEAR" ;;
+            historical_mining_preview) python historical_mining.py --start "$START_YEAR" --end "$END_YEAR" --dry-run ;;
             export_analysis) echo "Read-only analysis export; no crawl or sheet writes" ;;
             lifecycle_sync) python revenue_lifecycle.py --stage ;;
             smart_backfill) python revenue.py --historical --smart --start "$START_YEAR" --end "$END_YEAR" ;;
