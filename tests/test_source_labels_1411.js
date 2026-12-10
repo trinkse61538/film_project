@@ -1,0 +1,5 @@
+const assert=require('node:assert/strict');const T=require('../docs/table-tools.js');
+for(const [url,name] of [['https://v1.boxofficevietnam.com/movie/a/','Box Office Vietnam · cũ'],['https://boxofficevietnam.com/movie/a','Box Office Vietnam'],['https://www.cinematone.info/a','Cinematone'],['https://doanhthuphim.vn/phim/a','DoanhThuPhim'],['https://thanhnien.vn/a','Thanh Niên'],['https://vnexpress.net/a','VnExpress'],['https://tuoitre.vn/nld/a','Người Lao Động (qua Tuổi Trẻ)'],['https://www.example.com/a','example.com'],['https://vnexpress.net.evil.example/a','vnexpress.net.evil.example']])assert.equal(T.sourceInfo(url).name,name);
+for(const url of ['javascript:alert(1)','data:text/html,x','https://vnexpress.net@evil.example/','',null,'invalid'])assert.equal(T.sourceInfo(url),null);
+const rows=[{source_url:'https://vnexpress.net/a'},{source_url:'https://v1.boxofficevietnam.com/movie/a'},{source_url:''}];assert.equal(T.sortRows(rows,'source_url')[0].source_url,rows[1].source_url);assert.equal(T.sortRows(rows,'source_url',-1)[2].source_url,'');
+console.log('17 source label checks passed');
