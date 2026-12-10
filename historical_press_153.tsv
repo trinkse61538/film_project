@@ -1,0 +1,29 @@
+film_id	title	release_year	value	as_of	source_url	note
+tmdb:390388	Hương Ga	2014	80000000000	2015-01-13	https://thegioidienanh.vn/dien-anh-viet-2014-nhung-diem-nhan-tich-cuc-247.html	Số công bố trong tổng kết 2014; có nguồn khác thấp hơn, cần xác minh trước duyệt
+tmdb:276465	Scandal: Hào Quang Trở Lại	2014	50000000000	2024-05-14	https://thanhnien.vn/trum-cuoi-cua-series-dien-anh-viet-185240513231026167.htm	Tổng kết series; xác nhận phạm vi VN
+tmdb:405886	Lật Mặt	2015	70000000000	2018-12-13	https://vnexpress.net/vo-chong-ly-hai-dau-tu-17-ty-dong-quay-lat-mat-4-3853652.html	Bài hồi cứu phần 1; có số khác ở nguồn khác, kiểm tra trước duyệt
+tmdb:390381	Yêu	2015	12000000000	2015-11-25	https://dansinh.dantri.com.vn/dien-dan-dan-sinh/phim-cua-chi-pu-gil-le-thu-ve-12-ty-dong-sau-ba-ngay-ra-rap-20151125151608000.htm	Nhà phát hành công bố lũy kế 3 ngày, không phải cuối kỳ
+tmdb:383200	Siêu Trộm	2016	15000000000	2016-02-15	https://hoahoctro.tienphong.vn/nhung-thang-tram-cua-doanh-thu-phim-viet-chieu-tet-trong-11-nam-qua-2008-2018-post1186836.tpo	Mốc nhà phát hành 15/2/2016, không phải cuối kỳ
+tmdb:414049	Lộc Phát	2016	11000000000	2016-02-15	https://hoahoctro.tienphong.vn/nhung-thang-tram-cua-doanh-thu-phim-viet-chieu-tet-trong-11-nam-qua-2008-2018-post1186836.tpo	Mốc nhà phát hành 15/2/2016, không phải cuối kỳ
+tmdb:413416	Cô Hầu Gái	2016	35200000000	2016-12-09	https://znews.vn/phim-kinh-di-co-hau-gai-trinh-lang-khan-gia-quoc-te-post704383.html	Variety qua Znews, doanh thu VN quy đổi xấp xỉ; xác nhận quyền và giá trị
+tmdb:502296	Mẹ Chồng	2017	39000000000	2018-06-06	https://vietnamfinance.vn/top-phim-viet-co-doanh-thu-cao-nhat-nam-2017-em-chua-18-lap-ky-luc-doanh-thu-dat-157-ty-d19661.html	Bảng tổng kết Hiệp hội; kiểm tra số làm tròn
+tmdb:501075	Yêu Đi Đừng Sợ	2017	28000000000	2018-06-06	https://vietnamfinance.vn/top-phim-viet-co-doanh-thu-cao-nhat-nam-2017-em-chua-18-lap-ky-luc-doanh-thu-dat-157-ty-d19661.html	Bảng tổng kết Hiệp hội; kiểm tra số làm tròn
+tmdb:489848	49 Ngày 2	2017	24000000000	2018-06-06	https://vietnamfinance.vn/top-phim-viet-co-doanh-thu-cao-nhat-nam-2017-em-chua-18-lap-ky-luc-doanh-thu-dat-157-ty-d19661.html	Nguồn ghi hơn 24 tỷ; mốc làm tròn, cần xác nhận trước duyệt
+tmdb:452371	Bạn Gái Tôi Là Sếp	2017	30000000000	2017-08-20	https://www.sggp.org.vn/phim-viet-mung-nhieu-lo-khong-it-post445349.html	Tổng kết 8 tháng; nguồn khác ghi 37 tỷ, xác minh trước duyệt
+tmdb:789489	Trái Tim Quái Vật	2020	12600000000	2021-01-14	https://thanhnien.vn/phim-viet-chet-nhu-ra-tai-phong-ve-1851028595.htm	Tổng kết phim Việt 2020
+tmdb:719511	Bằng Chứng Vô Hình	2020	7600000000	2021-01-14	https://thanhnien.vn/phim-viet-chet-nhu-ra-tai-phong-ve-1851028595.htm	Tổng kết phim Việt 2020; nguồn khác 7,5 tỷ
+tmdb:639412	Bí Mật Của Gió	2020	1900000000	2021-01-14	https://thanhnien.vn/phim-viet-chet-nhu-ra-tai-phong-ve-1851028595.htm	Tổng kết phim Việt 2020
+tmdb:719515	Đỉnh Mù Sương	2020	900000000	2021-10-29	https://thanhnien.vn/nhin-lai-dien-anh-viet-hai-nam-covid-19-1851394905.htm	Nguồn ghi gần 900 triệu, không phải số chính xác; kiểm tra trước duyệt
+tmdb:780265	Trạng Tí Phiêu Lưu Ký	2021	16000000000	2021-05-03	https://thanhnien.vn/nhin-lai-dien-anh-viet-hai-nam-covid-19-1851394905.htm	Mốc trước khi đóng rạp; chưa bao gồm tái chiếu 2022, không phải cuối kỳ
+tmdb:658181	Đôi Mắt Âm Dương	2020	61000000000	2020-02-29	https://thanhnien.vn/da-bi-dich-lai-con-do-185930072.htm	Xấp xỉ 61 tỷ sau hơn 1 tháng; xác minh trước duyệt
+tmdb:925548	Rừng Thế Mạng	2021	14600000000	2024-06-10	https://tuoitre.vn/buon-cho-mong-vuot-va-phim-sinh-ton-viet-ton-tien-ton-suc-nhung-khan-gia-tho-o-20240610094219623.htm	Doanh thu rạp BOV, không gồm trực tuyến
+tmdb:1027268	Tro Tàn Rực Rỡ	2022	3800000000	2022-12-30	https://suckhoedoisong.vn/nam-thua-trang-cua-phim-viet-dieu-gi-dang-xay-ra-169221230092422154.htm	Tổng kết phòng vé VN, mốc công bố
+tmdb:1022833	Cù Lao Xác Sống	2022	12800000000	2022-12-30	https://suckhoedoisong.vn/nam-thua-trang-cua-phim-viet-dieu-gi-dang-xay-ra-169221230092422154.htm	Tổng kết phòng vé VN, mốc công bố
+tmdb:1059935	Duyên Ma	2022	6700000000	2022-12-30	https://suckhoedoisong.vn/nam-thua-trang-cua-phim-viet-dieu-gi-dang-xay-ra-169221230092422154.htm	Tổng kết phòng vé VN, mốc công bố
+tmdb:821937	578: Phát Đạn Của Kẻ Điên	2022	3500000000	2022-12-30	https://suckhoedoisong.vn/nam-thua-trang-cua-phim-viet-dieu-gi-dang-xay-ra-169221230092422154.htm	Nguồn ghi doanh thu trước khi rút rạp; không phải kinh phí
+tmdb:929387	Nhà Không Bán	2022	17200000000	2022-02-09	https://tuoitre.vn/phim-viet-tet-hay-thi-that-bai-doanh-thu-chat-luong-phim-thuong-lai-on-suat-chieu-20220209105321498.htm	Mốc lũy kế dịp Tết; chưa cuối kỳ
+tmdb:1057919	Hạnh Phúc Máu	2022	13000000000	2022-12-05	https://docnhanh.vn/giai-tri/hanh-phuc-mau-dat-top-1-doanh-thu-phong-ve-tintuc853881	BOV đến tối 5/12; số xấp xỉ, không phải cuối kỳ
+tmdb:1016737	Mười: Lời Nguyền Trở Lại	2022	13000000000	2022-10-05	https://cuoi.tuoitre.vn/sa-da-chuyen-tieu-tam-phim-ma-muoi-loi-nguyen-tro-lai-bi-khan-gia-tu-choi-20221005100807373.htm	BOV đến 5/10; không phải cuối kỳ
+tmdb:1554020	Chị Ngã Em Nâng	2025	15000000000	2025-10-15	https://dantri.com.vn/giai-tri/phim-co-le-khanh-dong-chinh-ky-vong-tram-ty-vi-sao-doanh-thu-khiem-ton-20251013150511112.htm	Khoảng 15 tỷ sau hơn 10 ngày; xác minh trước duyệt
+tmdb:1540364	Đồi Hành Xác: Tà Thuyết Đen Trở Lại	2025	2000000000	2025-11-04	https://cuoi.tuoitre.vn/doanh-thu-phim-viet-2025-phim-kiem-hon-700-ti-phim-roi-rap-150-trieu-20251104152559049.htm	Bài ghi Đồi hành xác, mốc sau 9 ngày; kiểm tra đúng phim và số trước duyệt
+tmdb:1591972	Đại Tiệc Trăng Máu 8	2026	33000000000	2026-05-26	https://thanhnien.vn/phim-co-van-son-miu-le-chi-ban-duoc-7-ve-mot-ngay-dung-truoc-nguy-co-thua-lo-185260526152128255.htm	Nguồn ghi hơn 33 tỷ lũy kế, không lấy 546 nghìn doanh thu ngày; số làm tròn

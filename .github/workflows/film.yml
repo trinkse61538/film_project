@@ -10,7 +10,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, lifecycle_sync, export_analysis, smart_backfill, revenue_live, bov_live_probe, import, init, preview]
+        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, lifecycle_sync, export_analysis, smart_backfill, revenue_live, bov_live_probe, import, init, preview]
         default: sync
       start_year:
         type: string
@@ -104,6 +104,7 @@ jobs:
             revenue_gap) python revenue_recovery.py --start "$START_YEAR" --end "$END_YEAR" --limit 25 ;;
             revenue_completion) python revenue_completion.py --start "$START_YEAR" --end "$END_YEAR" && python press_expansion.py --start "$START_YEAR" --end "$END_YEAR" ;;
             press_expansion) python press_expansion.py --start "$START_YEAR" --end "$END_YEAR" ;;
+            revenue_expand) python revenue_expand.py --start "$START_YEAR" --end "$END_YEAR" ;;
             export_analysis) echo "Read-only analysis export; no crawl or sheet writes" ;;
             lifecycle_sync) python revenue_lifecycle.py --stage ;;
             smart_backfill) python revenue.py --historical --smart --start "$START_YEAR" --end "$END_YEAR" ;;
@@ -124,7 +125,9 @@ jobs:
               python press_expansion.py --start 2013 --end "$(TZ=Asia/Ho_Chi_Minh date +%Y)"
               python revenue_recovery.py --limit 8
               python revenue_lifecycle.py --stage
-              python revenue.py --historical --smart --live-fallback --start 2013 --end "$(TZ=Asia/Ho_Chi_Minh date +%Y)" && python multi_revenue.py --mode live ;;
+              python revenue.py --historical --smart --live-fallback --start 2013 --end "$(TZ=Asia/Ho_Chi_Minh date +%Y)"
+              python multi_revenue.py --mode live
+              python revenue_expand.py --start 2013 --end "$(TZ=Asia/Ho_Chi_Minh date +%Y)" --limit 0 ;;
           esac
       - name: Export permitted data
         if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.PUBLIC_DATA_ALLOWED == 'true' && env.MODE != 'preview'
