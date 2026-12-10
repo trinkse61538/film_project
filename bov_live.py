@@ -12,6 +12,7 @@ from revenue import BOV, Blocked, SourceError, PublicFetcher, age_days, parse_am
 from coverage import parts, titles
 from enrich import norm, key
 from store import spreadsheet, init_sheet, read_rows, upsert
+import live_priority as lp
 
 NEW='https://boxofficevietnam.com/'
 AGENT='FilmOS/1.4.9 (https://film.khaitringuyen.com; public film research)'
@@ -57,8 +58,8 @@ def parse_new(html,url,films):
         if norm(a)=='dao dien':director=b.strip() if sep and b.strip() else (lines[j+1] if j+1<len(lines) else '');break
     if not director:return None,'director_unconfirmed'
     rec=dict(title=title,source_year=match[1],country='VN',director=director,release_date_vn='')
-    f=match_verified(rec,films)
-    if not f or norm(title) not in titles(f) or str(f.get('release_year',''))!=match[1]:return None,'identity_unmatched'
+    f=match_verified(rec,films) or lp.match_me_new(rec,url,films)
+    if not f or (norm(title) not in titles(f) and not lp.match_me_new(rec,url,films)) or str(f.get('release_year',''))!=match[1]:return None,'identity_unmatched'
     if f['film_id'] not in candidate_ids(url,slug_index(films)):return None,'slug_unconfirmed'
     n=explicit_total(html)
     if n is None:return None,'no_explicit_lifetime_total'
@@ -105,21 +106,25 @@ def candidates(films,maps,old,now,watch_ids=()):
     out=[];idx=slug_index(films)
     for fid,f in hot.items():
         urls=mapping.get(fid) or {NEW+'movie/'+slug(f.get('title',''))}
+        if lp.curated_url(f,films):urls={lp.curated_url(f,films)} | set(mapping.get(fid,()))
         # Ambiguous or empty names are never used to generate URLs.
         for u in sorted(urls):
             if new_url(u) and candidate_ids(u,idx)=={fid}:out.append((fid,u))
     return out
 
-def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smart=False):
+def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smart=False,recent_only=False):
     t=now or datetime.now(timezone.utc);day,period=slot(t);stamp=iso(t)
     films=read_rows(book,'FILMS');old=read_rows(book,'BOX_OFFICE');maps=read_rows(book,'BOX_OFFICE_MAPPING');states={r['state_id']:r for r in read_rows(book,'REVENUE_DISCOVERY_STATE')}
+    listed=lp.listed_ids(states.values(),t)
     if smart:
         from revenue_lifecycle import SHEET,control_index,live_due
         controls=control_index(read_rows(book,SHEET));watch={fid for fid,c in controls.items() if c.get('decision')=='watch'}
         jobs=candidates(films,maps,old,t,watch);by={f['film_id']:f for f in films};before=len(jobs)
-        jobs=[(fid,u) for fid,u in jobs if only_film or live_due(by[fid],old,controls.get(fid,{}),t)]
+        jobs=[(fid,u) for fid,u in jobs if only_film or lp.priority_due(by[fid],old,controls.get(fid,{}),t,live_due,listed)]
         print(f'LIFECYCLE_LIVE_FILTER_150 eligible={len(jobs)}; already_observed={before-len(jobs)}')
     else:jobs=candidates(films,maps,old,t)
+    by={f['film_id']:f for f in films}; covered={r['film_id'] for r in latest_rows(old)}
+    if recent_only:jobs=[j for j in jobs if lp.active(by[j[0]],t,listed)]
     if only_film:jobs=[j for j in jobs if j[0]==only_film]
     ids={r.get('snapshot_id') for r in old};known_new={r['film_id'] for r in old if trusted_new(r)};out=[];stats=[];done=set();nleft=min(48,max(1,limit))
     def state_id(u):return 'bov149:'+key(u)
@@ -139,18 +144,23 @@ def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smar
         try:get=factory()
         except (Blocked,SourceError,requests.RequestException) as e:
             counts['source_unavailable']=1;print(source,str(e) if isinstance(e,(Blocked,SourceError)) else type(e).__name__);upsert(book,'REVENUE_DISCOVERY_STATE',[dict(state_id=state_id(root),url=root,updated_at=stamp,next_due=iso(t+timedelta(hours=12)),result='source_unavailable')]);log(source,'failed',counts,start);continue
-        selected.sort(key=lambda x:(states.get(state_id(x[1]),{}).get('updated_at',''),x[1]));blocked=False
+        selected.sort(key=lambda x:(lp.priority_key(by[x[0]],covered,t,listed), not (lp.curated_url(by[x[0]],films) and new_url(x[1])==lp.curated_url(by[x[0]],films)),states.get(state_id(x[1]),{}).get('updated_at',''),x[1]));blocked=False
         for fid,u in selected:
             if fid in done:continue
             if not due(u):counts['cooldown']+=1;continue
             if nleft<=0 or (isnew and enabled('BOV_ALLOWED') and nleft<=12 and counts['verified']<counts['attempted']):counts['budget_remaining_jobs']+=1;continue
             nleft-=1;counts['attempted']+=1;reason='';next_due=t
             try:
-                html=get(u)
+                html=get(u);generic=False
                 if isnew:parsed,reason=parse_new(html,u,films)
                 else:
                     # Legacy fallback is permitted only when the page explicitly labels a cumulative total.
-                    r=parse_page(html,u);f=match_verified(r,films) if r else None;n=explicit_total(html)
+                    r=parse_page(html,u);f=(match_verified(r,films) or lp.match_me(r,u,films)) if r else None;n=explicit_total(html)
+                    if f and n is None and lp.match_me(r,u,films):
+                        observed=lp.generic_detail_amount(html,r,u)
+                        if observed is not None:
+                            if lp.allow_generic():n=observed;generic=True
+                            elif fid not in covered and lp.stage_candidate(book,f,observed,day,u,'Nhãn Doanh số trên trang chi tiết BOV; xác minh đây là tổng VN và quyền dùng trước duyệt. Lịch 27/11 cũ; Moveek/Galaxy xác nhận 02/12. '+lp.BOV_TERMS,read_rows,upsert):counts['pending_review']+=1
                     parsed=(f,n) if f and n is not None and candidate_ids(u,slug_index(films))=={f['film_id']} else None;reason='ok' if parsed else 'legacy_total_or_identity_unconfirmed'
                 if not parsed or parsed[0]['film_id']!=fid:
                     counts[reason if not parsed else 'identity_mismatch']+=1;next_due=t+timedelta(hours=12)
@@ -160,9 +170,9 @@ def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smar
                         updates.append(dict(state_id=state_id(root),url=root,updated_at=stamp,next_due=iso(t+timedelta(hours=12)),result='render_required'))
                         break
                     continue
-                n=parsed[1];sid=('bov149:' if isnew else 'bov149v1:')+key(fid,u,day,period,n);counts['verified']+=1;done.add(fid)
+                n=parsed[1];p=lp.live_slot(t)[1] if lp.active(by[fid],t,listed) else period;sid=('bov149:' if isnew else 'bov161v1:' if generic else 'bov149v1:')+key(fid,u,day,p,n);counts['verified']+=1;done.add(fid)
                 prev=next((r for r in sorted(old,key=lambda r:(r.get('as_of',''),r.get('captured_at','')),reverse=True) if r.get('film_id')==fid and r.get('source_url')==u and r.get('scope')=='VN' and r.get('revenue_period')=='total' and str(r.get('revenue_vnd','')).isdigit()),None)
-                if prev and (trusted_new(prev) or str(prev.get('snapshot_id','')).startswith(('bov149v1:','bov149hist:'))) and n<int(prev['revenue_vnd']):counts['decrease_review']+=1;reason='decrease_review';next_due=t+timedelta(hours=12);continue
+                if prev and (trusted_new(prev) or str(prev.get('snapshot_id','')).startswith(('bov149v1:','bov149hist:','bov161v1:'))) and n<int(prev['revenue_vnd']):counts['decrease_review']+=1;reason='decrease_review';next_due=t+timedelta(hours=12);continue
                 if sid in ids:counts['duplicate_slot_amount']+=1;continue
                 out.append(dict(snapshot_id=sid,film_id=fid,as_of=day,revenue_period='total',revenue_vnd=str(n),scope='VN',source_url=u,captured_at=iso(now or datetime.now(timezone.utc))));ids.add(sid);counts['snapshots']+=1
             except Blocked as e:
@@ -176,12 +186,14 @@ def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smar
         upsert(book,'BOX_OFFICE',out[offset:]);upsert(book,'REVENUE_DISCOVERY_STATE',updates)
         status='success' if counts['verified'] and counts['verified']==counts['attempted'] and not counts['decrease_review'] and not counts['budget_remaining_jobs'] and not counts['cooldown'] else 'partial' if counts['verified'] else 'failed' if counts['attempted'] else 'skipped'
         log(source,status,counts,start)
+    if not only_film or (lp.me_film(films) or {}).get('film_id')==only_film:
+        if lp.press_fallback(book,films,old+out,t,read_rows,upsert):print('LIVE161: press fallback staged; manual review required')
     upsert(book,'BOX_OFFICE_LATEST',latest_rows(old+out));upsert(book,'CRAWL_LOG',stats)
     return out,stats
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--film-id');p.add_argument('--smart',action='store_true');p.add_argument('--limit',type=int,default=48);a=p.parse_args();b=spreadsheet();init_sheet(b)
-    start=datetime.now(timezone.utc);out,logs=run(b,limit=a.limit,only_film=a.film_id,smart=a.smart)
+    p=argparse.ArgumentParser();p.add_argument('--film-id');p.add_argument('--smart',action='store_true');p.add_argument('--recent-only',action='store_true');p.add_argument('--limit',type=int,default=48);a=p.parse_args();b=spreadsheet();init_sheet(b)
+    start=datetime.now(timezone.utc);out,logs=run(b,limit=a.limit,only_film=a.film_id,smart=a.smart,recent_only=a.recent_only)
     if os.getenv('GITHUB_EVENT_NAME')=='schedule' and os.getenv('FILMOS_SCHEDULE')=='17 0,12 * * *':
         from revenue_lifecycle import local_now
         local=local_now(start);expected=local.replace(hour=19 if local.hour>=19 else 7,minute=17,second=0,microsecond=0)

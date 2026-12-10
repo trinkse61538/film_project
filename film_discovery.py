@@ -100,18 +100,26 @@ def targeted_tmdb(r,fetch=tmdb):
         if len(matches)>1:return None
     return matches[0] if len(matches)==1 else None
 
-def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None):
+def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None,priority=False):
     now=clock or datetime.now(timezone.utc);ts=now.isoformat(timespec='seconds');today=now.astimezone(ZoneInfo('Asia/Ho_Chi_Minh')).date().isoformat()
     films={r['film_id']:r for r in read_rows(book,'FILMS')};old={r['discovery_id']:r for r in read_rows(book,'FILM_DISCOVERY')};queue=dict(old);logs=[];details=0;added=0;added_tmdb=0;linked=0;errors=0;tmdb_calls=0
     def log(source,status,msg,n=0):logs.append(dict(run_id=str(uuid.uuid4()),started_at=ts,finished_at=stamp(),source=source+'_143',status=status,rows_written=str(n),message=msg))
     # Reuse guarded public Fetcher with per-host robots checks, budgets and stops.
     HOSTS.update({'MOVEEK':{'moveek.com','www.moveek.com'},'GALAXY':{'galaxycine.vn','www.galaxycine.vn'}})
     def get(source):return fetchers[source] if fetchers is not None else Fetcher(source,limit=24)
+    now_paths=set();listing_updates={}
     for source in FLAGS:
         if not enabled(source):log(source,'skipped','source not enabled; permission required');continue
         count=0;fail=0;found={};status='success'
         try:
-            fetch=get(source)
+            fetch=get(source);priority_paths=set()
+            if priority and source=='MOVEEK':
+                from release_watch import priority_links
+                for path,heading in [('/dang-chieu/','phim dang chieu'),('/sap-chieu/','phim sap chieu')]:
+                    try:
+                        links=priority_links(fetch(MOVE+path),MOVE+path,heading,now);priority_paths.update(links)
+                        if path=='/dang-chieu/':now_paths.update(links)
+                    except PageError as e:fail+=1;log(source+'_PRIORITY_LIST','partial',str(e))
             if source=='GALAXY':found={u:'' for u in GALAXY_SEEDS}
             else:
                 # Current/next year each scheduled run; manual range is at most three years.
@@ -127,7 +135,11 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None):
                 if r.get('next_due','')>ts:continue
                 # Prioritize missing titles, with the known regression URL first.
                 known=any(norm(t) in names(f) for f in films.values()) if t else False
-                jobs.append((not ('bong-ma-nha-hat' in u),known,r.get('last_checked',''),u,t,did))
+                if priority:
+                    from release_watch import priority_job
+                    k=priority_job(u,t,films,priority_paths,now,r.get('last_checked',''))
+                    jobs.append((k,False,'',u,t,did))
+                else:jobs.append((not ('bong-ma-nha-hat' in u),known,r.get('last_checked',''),u,t,did))
             for _,__,___,u,t,did in sorted(jobs)[:12]:
                 r=queue[did];count+=1;details+=1
                 try:
@@ -143,6 +155,10 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None):
     groups={}
     for r in queue.values():
         if r.get('status')=='rejected' or r.get('source') not in FLAGS or not enabled(r['source']) or r.get('country')!='VN' or not r.get('release_date_vn') or not r.get('title') or not start<=int(r['release_date_vn'][:4])<=end:continue
+        if priority:
+            from release_watch import windows
+            dt=parse_date(r['release_date_vn'])
+            if not dt or not any(lo.isoformat()<=dt<=hi.isoformat() for lo,hi in windows(now)):continue
         previous=films.get(r.get('film_id',''))
         if previous and (norm(r['title']) not in names(previous) or previous.get('release_date_vn')!=r['release_date_vn']):
             r.update(status='review',reason='previously linked source changed title/date; manual review');continue
@@ -172,6 +188,13 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None):
                 if created:x['created_at']=ts
         else:
             for x in rs:x.update(status='review',reason='identity/date conflict' if conflict else 'awaiting independent source or TMDB match')
+    if priority and now_paths:
+        from release_watch import listing_signal
+        for r in queue.values():
+            if r.get('source')!='MOVEEK' or r.get('status')=='rejected' or urlparse(r.get('source_url','')).path.rstrip('/') not in now_paths:continue
+            signal=listing_signal(r,films,now)
+            if signal:listing_updates[signal['state_id']]=signal
+        if listing_updates:upsert(book,'REVENUE_DISCOVERY_STATE',list(listing_updates.values()))
     upsert(book,'FILMS',new)
     changes=[r for k,r in queue.items() if r!=old.get(k)];upsert(book,'FILM_DISCOVERY',changes)
     log('FILM_DISCOVERY','partial' if errors else 'success',f'range={start}-{end}; details={details}; new_local={added}; new_tmdb={added_tmdb}; linked_observations={linked}; tmdb_searches={tmdb_calls}; errors={errors}',added+added_tmdb)

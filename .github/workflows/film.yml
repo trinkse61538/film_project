@@ -4,13 +4,14 @@ on:
     branches: [main]
   schedule:
     - cron: '17 0,12 * * *' # 07:17 and 19:17 VN — BOV lifetime only
+    - cron: '17 6,18 * * *' # 13:17 and 01:17 VN — recent 30 days only
     - cron: '37 1 * * *' # 08:37 VN — metadata + historical recovery
     - cron: '17 4,8,16 * * *' # 11:17, 15:17, 23:17 VN — discovery only
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, bov_live_probe, import, init, preview]
+        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, revenue_hot, release_watch, bov_live_probe, import, init, preview]
         default: sync
       start_year:
         type: string
@@ -38,6 +39,7 @@ jobs:
       WIKIDATA_ALLOWED: ${{ vars.WIKIDATA_ALLOWED }}
       RSS_ALLOWED: ${{ vars.RSS_ALLOWED }}
       BOV_ALLOWED: ${{ vars.BOV_ALLOWED }}
+      BOV_LEGACY_DETAIL_TOTAL_ALLOWED: ${{ vars.BOV_LEGACY_DETAIL_TOTAL_ALLOWED }}
       BOV_NEW_ALLOWED: ${{ vars.BOV_NEW_ALLOWED }}
       BOV_BROWSER_ALLOWED: ${{ vars.BOV_BROWSER_ALLOWED }}
       TICKETBOX_ALLOWED: ${{ vars.TICKETBOX_ALLOWED }}
@@ -52,7 +54,7 @@ jobs:
       MOJO_ALLOWED: ${{ vars.MOJO_ALLOWED }}
       MOVEEK_ALLOWED: ${{ vars.MOVEEK_ALLOWED }}
       GALAXY_DISCOVERY_ALLOWED: ${{ vars.GALAXY_DISCOVERY_ALLOWED }}
-      MODE: ${{ inputs.mode || (github.event.schedule == '17 0,12 * * *' && 'revenue_live') || (github.event.schedule == '17 4,8,16 * * *' && 'film_discovery') || 'sync' }}
+      MODE: ${{ inputs.mode || (github.event.schedule == '17 0,12 * * *' && 'revenue_live') || (github.event.schedule == '17 6,18 * * *' && 'revenue_hot') || (github.event.schedule == '17 4,8,16 * * *' && 'release_watch') || 'sync' }}
       FILMOS_SCHEDULE: ${{ github.event.schedule }}
       START_YEAR: ${{ inputs.start_year }}
       END_YEAR: ${{ inputs.end_year }}
@@ -80,7 +82,7 @@ jobs:
       - run: node tests/test_executive_155.js
       - run: node tests/test_market_160.js
       - name: Optional BOV browser runtime
-        if: env.BOV_NEW_ALLOWED == 'true' && env.BOV_BROWSER_ALLOWED == 'true' && (env.MODE == 'revenue_live' || env.MODE == 'bov_live_probe' || env.MODE == 'sync')
+        if: env.BOV_NEW_ALLOWED == 'true' && env.BOV_BROWSER_ALLOWED == 'true' && (env.MODE == 'revenue_live' || env.MODE == 'revenue_hot' || env.MODE == 'bov_live_probe' || env.MODE == 'sync')
         run: |
           pip install "playwright>=1.51,<2"
           python -m playwright install --with-deps chromium
@@ -113,6 +115,8 @@ jobs:
             lifecycle_sync) python revenue_lifecycle.py --stage ;;
             smart_backfill) python revenue.py --historical --smart --start "$START_YEAR" --end "$END_YEAR" ;;
             revenue_live) python bov_live.py --smart ;;
+            revenue_hot) python bov_live.py --smart --recent-only ;;
+            release_watch) python release_watch.py ;;
             bov_live_probe) python bov_live.py --film-id tmdb:1830881 --limit 2 ;;
             backfill) BOV_ALLOWED=false python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
             *)
