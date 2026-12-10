@@ -77,6 +77,7 @@ jobs:
       - run: node tests/test_lifecycle_ui_150.js
       - run: node tests/test_ai_151.mjs
       - run: node tests/test_analyst_152.mjs
+      - run: node tests/test_executive_155.js
       - name: Optional BOV browser runtime
         if: env.BOV_NEW_ALLOWED == 'true' && env.BOV_BROWSER_ALLOWED == 'true' && (env.MODE == 'revenue_live' || env.MODE == 'bov_live_probe' || env.MODE == 'sync')
         run: |
