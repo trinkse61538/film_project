@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),E=require('../docs/executive.js'),T=require('../docs/table-tools.js');
+const now='2026-12-11';
+const f=(film_id,release_date_vn)=>({film_id,title:film_id,release_date_vn,country:'VN'});
+const r=(film_id,as_of,revenue_vnd,extra={})=>({film_id,as_of,revenue_vnd,scope:'VN',revenue_period:'total',source_url:'https://v1.boxofficevietnam.com/movie/test/',revenue_verification:'BOV cũ · cần xác minh kỳ',...extra});
+const a=r('Phi Vụ Bông Tuyết Vàng','2026-12-10',142260000),b=r('B','2026-12-11',1000000000),c=r('C','2026-12-11',42000000),d=r('D','2026-12-10',0),post=r(a.film_id,'2026-12-11',200000000);
+const db={films:[f(a.film_id,now),f('B','2026-12-04'),f('C','2026-12-12'),f('D',now),f('E',now)],box_office:[r(a.film_id,'2026-12-09',25570000),a,b,c,d,r('E','2026-12-10',99,{scope:'WORLD'}),r('E','2026-12-10',99,{revenue_period:'daily'}),r('E','2026-12-10',99,{source_url:'javascript:alert(1)'}),r('E','2026-12-12',99)]};
+const latest={[a.film_id]:a,B:b,C:c,D:d};const m=E.model(db,latest,30,now,30);const get=(m,id)=>m.recent.find(f=>f.film_id===id);
+assert.equal(get(m,a.film_id).gross,null);assert.equal(get(m,a.film_id).before_release.revenue_vnd,142260000);assert.equal(m.total,1e9);assert.equal(m.ranked.length,1);assert.equal(m.year.length,1);assert.equal(m.upcoming[0].before_release.revenue_vnd,42000000);assert.equal(get(m,'D').before_release.revenue_vnd,0);assert.equal(get(m,'E').before_release,null);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const html=E.render(m,{esc,fmt:String,table:T});assert.match(html,/142,26 triệu/);assert.match(html,/Trước ngày khởi chiếu/);assert.match(html,/Chưa xác minh kỳ/);assert.match(html,/data-label="Mốc \/ nguồn"/);assert.match(html,/exec-upcoming-gross/);assert.doesNotMatch(html,/javascript:/);
+const m2=E.model({...db,box_office:[...db.box_office,post]},latest,30,now,30);assert.equal(get(m2,a.film_id).gross.revenue_vnd,200000000);assert.equal(m2.total,1200000000);assert.equal(m2.ranked.length,2);
+const m3=E.model(db,{...latest,[a.film_id]:r(a.film_id,'2026-12-12',999999999)},30,now,30);assert.equal(get(m3,a.film_id).before_release.revenue_vnd,142260000);assert.equal(m3.total,1e9);
+console.log('Executive 1.6.3: 19 assertions passed');

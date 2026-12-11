@@ -1,0 +1,27 @@
+/* FilmOS 1.6.3 — mobile-first overrides, no change to desktop table structure. */
+.exec-before{color:#e8bc84!important;font-weight:500!important;white-space:normal}
+.exec-upcoming-gross{margin-top:6px;font-weight:650}
+.exec-event>div,.exec-rank-main{min-width:0;overflow-wrap:anywhere}
+#mobile-menu[hidden]{display:none!important}
+@media(max-width:850px){
+ body{display:block;min-width:0} main{width:100%;min-width:0;max-width:100%;margin:0;padding:16px clamp(12px,3vw,24px)}
+ #site-sidebar{position:sticky;top:0;z-index:20;width:100%;height:auto;max-height:75dvh;overflow:auto;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-right:0;border-bottom:1px solid var(--line)}
+ #site-sidebar .brand{margin:0;font-size:21px} #site-sidebar .brand span{width:32px;height:32px;margin-right:6px} #site-sidebar .brand small{display:none}
+ #mobile-menu{min-height:44px;padding:8px 14px;font-size:14px} #mobile-menu:focus-visible{outline:2px solid var(--accent)}
+ #site-sidebar nav{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;overflow:visible}
+ #site-sidebar.mobile-ready:not(.mobile-open) nav{display:none}
+ #site-sidebar nav button{min-width:0;min-height:44px;white-space:normal;padding:10px 9px;overflow-wrap:anywhere;font-size:14px}
+ #site-sidebar .ops-nav{grid-column:1/-1;min-width:0} #site-sidebar .ops-nav summary{min-height:44px;padding:12px 9px}
+ header{flex-wrap:wrap;align-items:flex-start;gap:4px;margin-bottom:16px} header>div{min-width:0;max-width:100%} h1{font-size:26px;line-height:1.2;margin:6px 0} h2{font-size:16px;line-height:1.3} .status{text-align:left;line-height:1.5;overflow-wrap:anywhere}
+ .panel,.metric{min-width:0;max-width:100%;padding:12px;margin-bottom:12px} .cards,.exec-cards,.market-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px} .metric strong,.exec-cards .metric strong,.market-cards .metric strong{font-size:clamp(18px,5vw,25px);margin:8px 0;overflow-wrap:anywhere} .exec-cards .metric{padding:11px;margin-bottom:0} .metric small{font-size:12px;line-height:1.4}
+ .split,.exec-split,.market-split{grid-template-columns:minmax(0,1fr);gap:10px} .exec-head{align-items:center;gap:8px} .exec-period-controls{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))} .exec-period-controls button,.exec-more{min-height:44px;font-size:13px;white-space:normal}
+ .tablewrap,.history-inner{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain; -webkit-overflow-scrolling:touch} .tablewrap:not(.exec-recent-wrap)>table{min-width:520px} .history-inner>table{min-width:480px}
+ .filters{gap:8px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))} .filters input{grid-column:1/-1;min-width:0;width:100%} .filters select,.filters button{min-width:0;width:100%;max-width:100%} input,select,textarea{font-size:16px!important;max-width:100%;min-height:44px} input[type=checkbox]{min-height:0;width:20px;height:20px}
+ .history-options{align-items:flex-start} .history-options label{max-width:100%;flex-wrap:wrap} .history-options select{max-width:100%;min-height:44px} .history-options span{width:100%} .table-pages{justify-content:space-between;flex-wrap:wrap;gap:6px} .table-pages button{min-height:44px}
+ .exec-recent{display:block;width:100%} .exec-recent thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} .exec-recent tbody{display:grid;gap:9px} .exec-recent tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px 10px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#141d29}
+ .exec-recent td,.exec-recent td:first-child,.exec-recent td:last-child{display:block;min-width:0;max-width:100%;padding:0;border:0;white-space:normal;overflow-wrap:anywhere;font-size:13px} .exec-recent td:first-child,.exec-recent td:last-child{grid-column:1/-1} .exec-recent td:first-child{padding-bottom:7px;border-bottom:1px solid var(--line)} .exec-recent td[data-label]::before{content:attr(data-label);display:block;color:#9aacc2;font-size:11px;font-weight:400;margin-bottom:4px} .exec-recent .exec-money{font-size:16px} .exec-recent .film-link{font-size:15px;line-height:1.4;min-height:32px} .exec-recent .exec-source{display:inline-block;min-height:28px}
+ .exec-rank{gap:7px;align-items:center} .exec-rank strong{white-space:normal;text-align:right;max-width:35%} .exec-event{gap:9px} .exec-date{min-width:76px;font-size:12px} .exec-news{grid-template-columns:minmax(0,1fr)}
+ .market-intro,.market-filters{flex-wrap:wrap;gap:8px} .market-filters label,.market-label{width:100%;min-width:0} .market-filters select,.market-label input,.market-label select{width:100%} .market-comparison{grid-template-columns:minmax(0,1fr)} .market-week-head{gap:8px;flex-wrap:wrap} .market-event>div{min-width:0;overflow-wrap:anywhere}
+ .profile{width:calc(100% - 24px);max-width:620px;max-height:85dvh;padding:16px;margin:auto;overflow:auto} .profile .close-profile{min-height:44px} .profile .poster{width:95px} .profile dl{grid-template-columns:minmax(85px,1fr) minmax(0,1.5fr);font-size:13px} .profile p,.answer,.source-name,footer{overflow-wrap:anywhere} .profile .tablewrap{max-width:100%}
+}
+@media(max-width:360px){.filters{grid-template-columns:minmax(0,1fr)}.exec-recent tr{padding:9px}.exec-cards .metric{padding:9px}.exec-cards .metric strong{font-size:19px}.exec-head h2{font-size:15px}.barrow{grid-template-columns:minmax(65px,1fr) minmax(35px,1fr) 45px;gap:5px}}
