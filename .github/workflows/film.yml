@@ -12,7 +12,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, revenue_hot, release_watch, bov_live_probe, import, init, preview, telegram_control, daily_briefing]
+        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, revenue_hot, release_watch, bov_live_probe, import, init, preview, telegram_control, daily_briefing, upcoming_discovery]
         default: sync
       schedule_slot:
         type: string
@@ -152,7 +152,7 @@ jobs:
             smart_backfill) python revenue.py --historical --smart --start "$START_YEAR" --end "$END_YEAR" ;;
             revenue_live) python bov_live.py --smart ;;
             revenue_hot) python bov_live.py --smart --recent-only ;;
-            release_watch) python release_watch.py ;;
+            release_watch|upcoming_discovery) python release_watch.py ;;
             bov_live_probe) python bov_live.py --film-id tmdb:1830881 --limit 2 ;;
             backfill) BOV_ALLOWED=false python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
             *)
@@ -173,6 +173,9 @@ jobs:
               python multi_revenue.py --mode live
               python revenue_expand.py --start 2013 --end "$(TZ=Asia/Ho_Chi_Minh date +%Y)" --limit 0 ;;
           esac
+      - name: Sync upcoming project catalog
+        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && (env.MODE == 'film_discovery' || env.MODE == 'release_watch' || env.MODE == 'upcoming_discovery' || env.MODE == 'sync' || env.MODE == 'backfill' || env.MODE == 'import')
+        run: python upcoming_intelligence.py
       - name: Telegram control tests
         run: env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT python -m unittest discover -s tests -p test_telegram_166.py
       - name: Telegram control

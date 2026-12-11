@@ -97,7 +97,8 @@ def build(book):
             vals={r['value'] for r in ev if r['value']}
             if not f.get(field) and len(vals)==1:f[field]=next(iter(vals))
     result['news']=[r for r in clean(read_rows(book,'NEWS'),'news_id film_id title published_at source_url verification_status'.split()) if r['verification_status']=='public_verified']
-    result['upcoming_projects']=[{k:r.get(k,'') for k in ['project_id','film_id','title','stage','genres','producer','director','cast_confirmed','planned_release_date','source_url','updated_at']} for r in read_rows(book,'UPCOMING_PROJECTS') if r.get('verification_status','').lower()=='public_verified' and r.get('source_url','').startswith('https://')]
+    from upcoming_intelligence import visible_projects, FIELDS
+    result['upcoming_projects']=[{k:r.get(k,'') for k in FIELDS} for r in visible_projects(result['films'],read_rows(book,'UPCOMING_PROJECTS'),datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).date())]
     logs=read_rows(book,'CRAWL_LOG')
     from reliable_live import public_health
     result['live_health']=public_health(result['films'],result['box_office'],logs)
@@ -121,7 +122,7 @@ def build(book):
         if fid and x.get('status')=='linked' and v:first[fid]=min(v,first.get(fid,v))
     created={x.get('film_id') for x in discovery if x.get('film_id') and vn_date(x.get('created_at',''))==today}
     result['discovery_summary']={'new_films_today':len(created),'observations':len(discovery),'linked_films':len(first),'first_seen_today':sum(vn_date(v)==today for v in first.values()),'without_tmdb':sum(not tmdb_id(f) for f in result['films']), 'unresolved_observations':sum(x.get('status') in ('pending','review') for x in discovery),'upcoming':sum(f.get('release_date_vn','')>today for f in result['films'])}
-    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.6.7';return result
+    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.6.7.1';return result
 if __name__=='__main__':
     if os.getenv('PUBLIC_DATA_ALLOWED','').lower()!='true':raise SystemExit('Public data publication not enabled')
     out=Path('docs/data/database.json');out.parent.mkdir(exist_ok=True);out.write_text(json.dumps(build(spreadsheet()),ensure_ascii=False),encoding='utf-8')

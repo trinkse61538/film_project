@@ -58,7 +58,7 @@ def listing_signal(row,films,now):
     if len(hits)!=1:return None
     return dict(state_id='live161:listed:'+hits[0]['film_id'],url=row['source_url'],updated_at=now.isoformat(timespec='seconds'),next_due=(now+timedelta(hours=24)).isoformat(timespec='seconds'),result='listed_now')
 
-def tmdb_refresh(book,t=None,fetch=None,read=None,write=None,save=None,record=None,resolve=None,review_fn=None):
+def tmdb_refresh(book,t=None,fetch=None,read=None,write=None,save=None,record=None,resolve=None,review_fn=None,long_range=False):
     from store import read_rows, upsert
     from crawl import tmdb, film_record
     from coverage import save_movies, review, insert_reviews
@@ -70,6 +70,9 @@ def tmdb_refresh(book,t=None,fetch=None,read=None,write=None,save=None,record=No
     fetch=fetch or tmdb
     films={r['film_id']:r for r in read(book,'FILMS')};by_mid={tmdb_id(f):f for f in films.values() if tmdb_id(f)}
     states={r['state_id']:r for r in read(book,'REVENUE_DISCOVERY_STATE')};ids={};ranges=windows(t);updates=[];reviews=[];entries=[]
+    if long_range:
+        from upcoming_intelligence import long_windows
+        ranges=long_windows(t)
     root='live161:tmdb:stop'
     if states.get(root,{}).get('next_due','')>stamp:return {'source_cooldown':1}
     try:
@@ -81,6 +84,15 @@ def tmdb_refresh(book,t=None,fetch=None,read=None,write=None,save=None,record=No
                     if mid.isdigit() and not r.get('adult'):ids.setdefault(mid,len(ids))
                 if page>=int(data.get('total_pages',1)):break
                 if page==2:s['page_limit']+=1
+        if long_range:
+            # Yearly primary-date search also finds planned films without confirmed VN theatrical dates.
+            for year in sorted({lo.year for lo,hi in ranges}|{hi.year for lo,hi in ranges}):
+                for page in (1,2):
+                    data=fetch('discover/movie',with_origin_country='VN',primary_release_year=year,language='vi-VN',sort_by='primary_release_date.desc',include_adult='false',page=page)
+                    for r in data.get('results',[]):
+                        mid=str(r.get('id',''));wd=as_date(r.get('release_date'))
+                        if mid.isdigit() and not r.get('adult') and wd and t.astimezone(TZ).date()<=wd<=ranges[-1][1]:ids.setdefault(mid,len(ids))
+                    if page>=int(data.get('total_pages',1)):break
         # Also refresh known near-term titles, even if the discover result omits them.
         for mid,f in by_mid.items():
             dt=as_date(f.get('release_date_vn'))
@@ -92,7 +104,10 @@ def tmdb_refresh(book,t=None,fetch=None,read=None,write=None,save=None,record=No
             if s['details']>=24:s['budget_remaining']+=1;continue
             s['details']+=1
             data=fetch('movie/'+mid,language='vi-VN',append_to_response='credits,release_dates,videos');f=record(data);dt=as_date(f.get('release_date_vn'));prior=by_mid.get(mid)
-            if not vn(f) or not dt:result='outside_window_or_vn_unconfirmed'
+            wd=as_date(f.get('release_date_world'))
+            planned=long_range and vn(f) and not dt and not (prior or {}).get('release_date_vn') and str(f.get('status','')).lower() in ('planned','announced','in production','post production','pre production') and wd and t.astimezone(TZ).date()<=wd<=ranges[-1][1]
+            if planned and resolve(f,films):entries.append((data,None));result='planned_vn_date_unknown';s['matched']+=1
+            elif not vn(f) or not dt:result='outside_window_or_vn_unconfirmed' 
             elif prior and prior.get('release_date_vn') and prior['release_date_vn']!=f['release_date_vn']:
                 result='date_conflict_review';reviews.append(review('TMDB',f['title'],f['source_url'],'v1.6.1: old VN date '+prior['release_date_vn']+'; source now '+f['release_date_vn']+'; verify before changing',mid+':'+f['release_date_vn'],dt=f['release_date_vn']));s['date_conflicts']+=1
             elif not any(lo<=dt<=hi for lo,hi in ranges):result='outside_window_or_vn_unconfirmed'
@@ -110,8 +125,9 @@ def tmdb_refresh(book,t=None,fetch=None,read=None,write=None,save=None,record=No
 def main():
     from store import spreadsheet,init_sheet
     from film_discovery import run
-    b=spreadsheet();init_sheet(b);t=datetime.now(timezone.utc);print('RELEASE_WATCH_161',tmdb_refresh(b,t),flush=True)
-    ranges=windows(t);start=min(x[0].year for x in ranges);end=max(x[1].year for x in ranges)
+    b=spreadsheet();init_sheet(b);t=datetime.now(timezone.utc);print('RELEASE_WATCH_161',tmdb_refresh(b,t,long_range=True),flush=True)
+    from upcoming_intelligence import long_windows
+    ranges=long_windows(t);start=min(x[0].year for x in ranges);end=max(x[1].year for x in ranges)
     run(b,start,end,clock=t,priority=True)
 
 if __name__=='__main__':main()

@@ -9,6 +9,7 @@ from enrich import key
 from film_identity import norm, names, tmdb_id
 from crawl import tmdb, film_record
 from coverage import save_movies
+import upcoming_intelligence as upcoming
 from multi_revenue import Fetcher, SourceStop, PageError, soup_of, HOSTS
 
 MOVE='https://moveek.com'; CINE='https://cinematone.info'; GAL='https://www.galaxycine.vn'
@@ -31,6 +32,10 @@ def detail_url(source,u):
     return bool(re.fullmatch({'MOVEEK':r'/phim/[a-z0-9-]+/?','CINEMATONE':r'/movies/[\w%-]+\.htm','GALAXY':r'/dat-ve/[a-z0-9-]+/?'}[source],p.path))
 def list_links(source,html,url,year):
     s=soup_of(html);out={}
+    if source=='MOVEEK':
+        out=upcoming.annual_links(s,url,year,detail_url)
+        if not out:raise PageError('VN annual list no supported movie links')
+        return out
     headers=[norm(x.get_text(' ',strip=True)) for x in s.select('h1')]
     if not any('phim' in h and 'viet nam' in h and str(year) in h for h in headers):raise PageError('VN annual list heading absent')
     anchors=s.select('h3 a[href],h2 a[href],h4 a[href],a[href] h3') if source=='MOVEEK' else s.select('a[href]')
@@ -56,7 +61,8 @@ def list_links(source,html,url,year):
     if not out:raise PageError('VN list no supported movie links')
     return out
 
-def parse_detail(source,html,url,listed_title=''):
+def parse_detail(source,html,url,listed_title='',annual_vn=True):
+    if source=='MOVEEK':return upcoming.moveek_detail(soup_of(html),url,listed_title,annual_vn)
     if not detail_url(source,url):return None
     s=soup_of(html);h=s.select_one('h1')
     if not h:return None
@@ -107,17 +113,18 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None,priority=False):
     # Reuse guarded public Fetcher with per-host robots checks, budgets and stops.
     HOSTS.update({'MOVEEK':{'moveek.com','www.moveek.com'},'GALAXY':{'galaxycine.vn','www.galaxycine.vn'}})
     def get(source):return fetchers[source] if fetchers is not None else Fetcher(source,limit=24)
-    now_paths=set();listing_updates={}
+    now_paths=set();listing_updates={};fresh_moveek=[]
     for source in FLAGS:
         if not enabled(source):log(source,'skipped','source not enabled; permission required');continue
         count=0;fail=0;found={};status='success'
         try:
-            fetch=get(source);priority_paths=set()
+            fetch=get(source);priority_paths=set();calendar_links={}
             if priority and source=='MOVEEK':
                 from release_watch import priority_links
                 for path,heading in [('/dang-chieu/','phim dang chieu'),('/sap-chieu/','phim sap chieu')]:
                     try:
-                        links=priority_links(fetch(MOVE+path),MOVE+path,heading,now);priority_paths.update(links)
+                        html=fetch(MOVE+path);links=priority_links(html,MOVE+path,heading,now);priority_paths.update(links)
+                        calendar_links.update(upcoming.general_links(soup_of(html),MOVE+path))
                         if path=='/dang-chieu/':now_paths.update(links)
                     except PageError as e:fail+=1;log(source+'_PRIORITY_LIST','partial',str(e))
             if source=='GALAXY':found={u:'' for u in GALAXY_SEEDS}
@@ -128,6 +135,10 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None,priority=False):
                     u=MOVE+f'/phim-viet-nam-{year}/' if source=='MOVEEK' else CINE+f'/movies/nations/vietnam/{year}.htm'
                     try:found.update(list_links(source,fetch(u),u,year))
                     except PageError as e:fail+=1;log(source+'_LIST','partial',str(e))
+            annual_urls=set(found) if source=='MOVEEK' else set()
+            # Annual VN listing has stronger country proof than mixed-country calendar.
+            if source=='MOVEEK':
+                for u,t in calendar_links.items():found.setdefault(u,t)
             jobs=[]
             for u,t in found.items():
                 did='discovery:'+key(source,u);p=queue.get(did,{});r={**p,'discovery_id':did,'source':source,'source_url':u,'title':p.get('title') or t,'first_seen':p.get('first_seen') or ts,'status':p.get('status') or 'pending'};queue[did]=r
@@ -138,16 +149,17 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None,priority=False):
                 if priority:
                     from release_watch import priority_job
                     k=priority_job(u,t,films,priority_paths,now,r.get('last_checked',''))
-                    jobs.append((k,False,'',u,t,did))
+                    jobs.append(((source=='MOVEEK' and u not in annual_urls,*k),False,'',u,t,did))
                 else:jobs.append((not ('bong-ma-nha-hat' in u),known,r.get('last_checked',''),u,t,did))
             for _,__,___,u,t,did in sorted(jobs)[:12]:
                 r=queue[did];count+=1;details+=1
                 try:
-                    d=parse_detail(source,fetch(u),u,t)
+                    d=parse_detail(source,fetch(u),u,t,annual_vn=u in annual_urls)
                     if not d:raise PageError('detail title/date/country not verified')
                     if not start<=int(d['release_date_vn'][:4])<=end:
                         r.update(last_checked=ts,next_due=(now+timedelta(days=1)).isoformat(timespec='seconds'),reason='outside requested release year');continue
                     r.update(d,last_checked=ts,next_due=(now+timedelta(days=1 if d['release_date_vn']>=today else 7)).isoformat(timespec='seconds'),reason='source title and VN date observed')
+                    if source=='MOVEEK':fresh_moveek.append(r)
                 except PageError as e:
                     fail+=1;r.update(last_checked=ts,next_due=(now+timedelta(days=1)).isoformat(timespec='seconds'),reason=str(e))
         except (SourceStop,PageError) as e:fail+=1;status='partial';log(source+'_STOP','partial',str(e))
@@ -156,7 +168,7 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None,priority=False):
     for r in queue.values():
         if r.get('status')=='rejected' or r.get('source') not in FLAGS or not enabled(r['source']) or r.get('country')!='VN' or not r.get('release_date_vn') or not r.get('title') or not start<=int(r['release_date_vn'][:4])<=end:continue
         if priority:
-            from release_watch import windows
+            from upcoming_intelligence import long_windows as windows
             dt=parse_date(r['release_date_vn'])
             if not dt or not any(lo.isoformat()<=dt<=hi.isoformat() for lo,hi in windows(now)):continue
         previous=films.get(r.get('film_id',''))
@@ -197,6 +209,7 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None,priority=False):
         if listing_updates:upsert(book,'REVENUE_DISCOVERY_STATE',list(listing_updates.values()))
     upsert(book,'FILMS',new)
     changes=[r for k,r in queue.items() if r!=old.get(k)];upsert(book,'FILM_DISCOVERY',changes)
+    if fresh_moveek:upcoming.stage_sources(book,fresh_moveek,films,read_rows,upsert,now)
     log('FILM_DISCOVERY','partial' if errors else 'success',f'range={start}-{end}; details={details}; new_local={added}; new_tmdb={added_tmdb}; linked_observations={linked}; tmdb_searches={tmdb_calls}; errors={errors}',added+added_tmdb)
     upsert(book,'CRAWL_LOG',logs)
     for r in logs:print(r['source'],r['status'],r['message'])
