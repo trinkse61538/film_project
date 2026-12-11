@@ -1,4 +1,5 @@
 name: FilmOS - Crawl and Dashboard
+run-name: FilmOS · ${{ inputs.mode || github.event_name }} · ${{ inputs.schedule_slot || github.event.schedule || github.sha }}
 on:
   push:
     branches: [main]
@@ -13,6 +14,10 @@ on:
         type: choice
         options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, revenue_hot, release_watch, bov_live_probe, import, init, preview]
         default: sync
+      schedule_slot:
+        type: string
+        description: 'Optional scheduler slot (VN local time); leave blank for manual runs'
+        default: ''
       start_year:
         type: string
         description: 'Release start year (backfill and revenue modes)'
@@ -26,10 +31,13 @@ permissions:
   pages: write
   id-token: write
 concurrency:
-  group: filmos-sync-pages
+  group: ${{ github.event_name == 'schedule' && vars.FILMOS_EXTERNAL_SCHEDULER == 'true' && format('filmos-disabled-{0}', github.run_id) || 'filmos-sync-pages' }}
   cancel-in-progress: false
 jobs:
   build:
+    if: (github.event_name != 'schedule' || vars.FILMOS_EXTERNAL_SCHEDULER != 'true') && (inputs.schedule_slot == '' || vars.FILMOS_EXTERNAL_SCHEDULER == 'true')
+    outputs:
+      live_health: ${{ steps.sync.outputs.live_health }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -40,6 +48,7 @@ jobs:
       RSS_ALLOWED: ${{ vars.RSS_ALLOWED }}
       BOV_ALLOWED: ${{ vars.BOV_ALLOWED }}
       BOV_LEGACY_DETAIL_TOTAL_ALLOWED: ${{ vars.BOV_LEGACY_DETAIL_TOTAL_ALLOWED }}
+      BOV_LEGACY_TOTAL_V162_ALLOWED: ${{ vars.BOV_LEGACY_TOTAL_V162_ALLOWED }}
       BOV_NEW_ALLOWED: ${{ vars.BOV_NEW_ALLOWED }}
       BOV_BROWSER_ALLOWED: ${{ vars.BOV_BROWSER_ALLOWED }}
       TICKETBOX_ALLOWED: ${{ vars.TICKETBOX_ALLOWED }}
@@ -56,6 +65,7 @@ jobs:
       GALAXY_DISCOVERY_ALLOWED: ${{ vars.GALAXY_DISCOVERY_ALLOWED }}
       MODE: ${{ inputs.mode || (github.event.schedule == '17 0,12 * * *' && 'revenue_live') || (github.event.schedule == '17 6,18 * * *' && 'revenue_hot') || (github.event.schedule == '17 4,8,16 * * *' && 'release_watch') || 'sync' }}
       FILMOS_SCHEDULE: ${{ github.event.schedule }}
+      FILMOS_SCHEDULE_SLOT: ${{ inputs.schedule_slot }}
       START_YEAR: ${{ inputs.start_year }}
       END_YEAR: ${{ inputs.end_year }}
     steps:
@@ -81,12 +91,15 @@ jobs:
       - run: node tests/test_analyst_152.mjs
       - run: node tests/test_executive_155.js
       - run: node tests/test_market_160.js
+      - run: node tests/test_live_health_162.js
+      - run: node tests/test_scheduler_162.mjs
       - name: Optional BOV browser runtime
         if: env.BOV_NEW_ALLOWED == 'true' && env.BOV_BROWSER_ALLOWED == 'true' && (env.MODE == 'revenue_live' || env.MODE == 'revenue_hot' || env.MODE == 'bov_live_probe' || env.MODE == 'sync')
         run: |
           pip install "playwright>=1.51,<2"
           python -m playwright install --with-deps chromium
       - name: Sync Google Sheets
+        id: sync
         if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.MODE != 'preview'
         shell: bash
         run: |
@@ -121,7 +134,7 @@ jobs:
             backfill) BOV_ALLOWED=false python crawl.py --start "$START_YEAR" --end "$END_YEAR" --max-pages 50 --refresh-days 90 ;;
             *)
               # Scheduled 08:37 is historical/metadata; explicit sync or push also refreshes live BOV first.
-              if [[ "$GITHUB_EVENT_NAME" != "schedule" ]]; then python bov_live.py --smart; fi
+              if [[ "$GITHUB_EVENT_NAME" != "schedule" && -z "$FILMOS_SCHEDULE_SLOT" ]]; then python bov_live.py --smart; fi
               if ! BOV_ALLOWED=false python crawl.py --max-pages 30; then
                 echo "::warning::Main crawl had errors; see CRAWL_LOG. Continuing coverage."
               fi
@@ -154,3 +167,16 @@ jobs:
       - name: Deploy dashboard
         id: deployment
         uses: actions/deploy-pages@v4
+  live_health:
+    name: Live data check (separate from deploy)
+    needs: [build, deploy]
+    if: ${{ always() && needs.deploy.result == 'success' && needs.build.outputs.live_health != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          LIVE_HEALTH: ${{ needs.build.outputs.live_health }}
+        run: |
+          echo "Live data: $LIVE_HEALTH (dashboard deployed)"
+          case "$LIVE_HEALTH" in
+            partial|no_new_degraded) echo '::error::Live data degraded. Dashboard deploy succeeded; review crawl logs.'; exit 1 ;;
+          esac

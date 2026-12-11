@@ -77,7 +77,7 @@ def priority_due(f,history,c,t,old_due,listed=()):
     from revenue_lifecycle import verified_period
     for r in history:
         if r.get('film_id')!=f['film_id'] or urlsplit(r.get('source_url','')).hostname not in ('boxofficevietnam.com','v1.boxofficevietnam.com'):continue
-        if not (verified_period(r) or str(r.get('snapshot_id','')).startswith('bov161v1:')):continue
+        if not (verified_period(r) or str(r.get('snapshot_id','')).startswith(('bov161v1:','bov162v1:'))):continue
         try:dt=datetime.fromisoformat(r['captured_at']);assert dt.tzinfo
         except (KeyError,ValueError,AssertionError,TypeError):continue
         if dt<=t and live_slot(dt)==live_slot(t):return False

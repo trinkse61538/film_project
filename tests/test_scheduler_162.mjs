@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {dueSlots,busy,dispatch,SlotLedger} from '../scheduler/src/index.mjs';
+const at=s=>Date.parse(s+'+07:00');
+assert.equal(dueSlots(at('2026-12-11T01:16:00')).length,0);
+assert.deepEqual(dueSlots(at('2026-12-11T01:30:00')).map(x=>[x.id,x.mode]),[['2026-12-11T01:17','revenue_hot']]);
+assert.equal(dueSlots(at('2026-12-12T00:30:00'))[0].id,'2026-12-11T23:17');
+assert.equal(dueSlots(at('2026-12-11T03:00:00')).length,0);
+assert.equal(dueSlots(at('2026-12-11T08:45:00')).length,2);
+assert.equal(await busy({GITHUB_TOKEN:'test'},async()=>Response.json({workflow_runs:[]})),false);
+assert.equal(await busy({GITHUB_TOKEN:'test'},async()=>Response.json({workflow_runs:[{}]})),true);
+await assert.rejects(()=>busy({},async()=>new Response('',{status:403})));
+let got;const slot=dueSlots(at('2026-12-11T01:30:00'))[0];
+assert.equal((await dispatch({GITHUB_TOKEN:'test'},slot,async(u,o)=>{got=JSON.parse(o.body);assert.match(u,/film.yml\/dispatches$/);return new Response(null,{status:204});})).ok,true);
+assert.deepEqual(got,{ref:'main',inputs:{mode:'revenue_hot',schedule_slot:'2026-12-11T01:17'}});
+const db=new Map();const store={get:k=>db.get(k),put:(k,v)=>db.set(k,v),delete:k=>db.delete(k),list:({prefix})=>new Map([...db].filter(([k])=>k.startsWith(prefix))),transaction:f=>f(store)};
+const env={GITHUB_TOKEN:'test',SCHEDULER_ENABLED:'true'};const ledger=new SlotLedger({storage:store},env);const req=new Request('https://internal/tick',{method:'POST'});const orig=Date.now,ofetch=globalThis.fetch;Date.now=()=>at('2026-12-11T01:30:00');let posts=0;
+try{globalThis.fetch=async(u,o)=>o.method==='POST'?(posts++,new Response(null,{status:204})):Response.json({workflow_runs:[]});assert.equal((await (await ledger.fetch(req)).json()).status,'accepted');assert.equal((await (await ledger.fetch(req)).json()).status,'already_handled');assert.equal(posts,1);
+ Date.now=()=>at('2026-12-11T07:30:00');globalThis.fetch=async(u,o)=>o.method==='POST'?(posts++,Promise.reject(Error('network'))):Response.json({workflow_runs:[]});assert.equal((await (await ledger.fetch(req)).json()).status,'uncertain');assert.equal((await (await ledger.fetch(req)).json()).status,'already_handled');assert.equal(posts,2);
+ env.SCHEDULER_ENABLED='false';assert.equal((await (await ledger.fetch(req)).json()).status,'disabled');
+}finally{Date.now=orig;globalThis.fetch=ofetch;}
+console.log('Scheduler v1.6.2 checks passed');
