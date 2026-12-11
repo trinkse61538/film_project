@@ -12,7 +12,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, revenue_hot, release_watch, bov_live_probe, import, init, preview]
+        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, revenue_hot, release_watch, bov_live_probe, import, init, preview, telegram_control]
         default: sync
       schedule_slot:
         type: string
@@ -38,6 +38,7 @@ jobs:
     if: (github.event_name != 'schedule' || vars.FILMOS_EXTERNAL_SCHEDULER != 'true') && (inputs.schedule_slot == '' || vars.FILMOS_EXTERNAL_SCHEDULER == 'true')
     outputs:
       live_health: ${{ steps.sync.outputs.live_health }}
+      publish: ${{ steps.publish.outputs.ready }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -78,26 +79,43 @@ jobs:
       - run: pip install -r requirements.txt
       # Tests use fake data; never let test fixtures write production job summaries/outputs.
       - run: env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT python -m unittest discover -s tests
+        if: env.MODE != 'telegram_control'
         env:
           MOJO_ALLOWED: "false"
           DANTRI_REVENUE_ALLOWED: "false"
           TIENPHONG_REVENUE_ALLOWED: "false"
       - run: node tests/test_search.js
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_worker.mjs
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_filmography.mjs
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_revenue_query.mjs
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_table_tools.js
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_history_groups.js
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_source_labels_1411.js
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_lifecycle_ui_150.js
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_ai_151.mjs
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_analyst_152.mjs
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_executive_155.js
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_market_160.js
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_live_health_162.js
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_executive_163.js
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_scheduler_162.mjs
+        if: env.MODE != 'telegram_control'
       - run: node tests/test_operations_164.mjs
+        if: env.MODE != 'telegram_control'
       - name: Optional BOV browser runtime
         if: env.BOV_NEW_ALLOWED == 'true' && env.BOV_BROWSER_ALLOWED == 'true' && (env.MODE == 'revenue_live' || env.MODE == 'revenue_hot' || env.MODE == 'bov_live_probe' || env.MODE == 'sync')
         run: |
@@ -105,7 +123,7 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Sync Google Sheets
         id: sync
-        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.MODE != 'preview' && env.MODE != 'export_analysis'
+        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.MODE != 'preview' && env.MODE != 'export_analysis' && env.MODE != 'telegram_control'
         shell: bash
         run: |
           case "$MODE" in
@@ -155,15 +173,27 @@ jobs:
               python multi_revenue.py --mode live
               python revenue_expand.py --start 2013 --end "$(TZ=Asia/Ho_Chi_Minh date +%Y)" --limit 0 ;;
           esac
+      - name: Telegram control tests
+        run: env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT python -m unittest discover -s tests -p test_telegram_166.py
+      - name: Telegram control
+        id: telegram
+        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && (env.MODE == 'telegram_control' || env.MODE == 'sync' || env.MODE == 'release_watch' || env.MODE == 'revenue_hot' || env.MODE == 'revenue_live' || env.MODE == 'import') && vars.FILMOS_TELEGRAM_CONTROL_ALLOWED == 'true'
+        env:
+          FILMOS_TELEGRAM_CONTROL_ALLOWED: ${{ vars.FILMOS_TELEGRAM_CONTROL_ALLOWED }}
+          FILMOS_TELEGRAM_BOT_TOKEN: ${{ secrets.FILMOS_TELEGRAM_BOT_TOKEN }}
+          FILMOS_TELEGRAM_CHAT_ID: ${{ secrets.FILMOS_TELEGRAM_CHAT_ID }}
+        run: python telegram_control.py
       - name: Autonomous data and review digest
         if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && (env.MODE == 'sync' || env.MODE == 'release_watch' || env.MODE == 'revenue_hot' || env.MODE == 'revenue_live' || env.MODE == 'import')
         env:
           FILMOS_REVIEW_TELEGRAM_ALLOWED: ${{ vars.FILMOS_REVIEW_TELEGRAM_ALLOWED }}
+          FILMOS_TELEGRAM_CONTROL_ALLOWED: ${{ vars.FILMOS_TELEGRAM_CONTROL_ALLOWED }}
           FILMOS_TELEGRAM_BOT_TOKEN: ${{ secrets.FILMOS_TELEGRAM_BOT_TOKEN }}
           FILMOS_TELEGRAM_CHAT_ID: ${{ secrets.FILMOS_TELEGRAM_CHAT_ID }}
         run: python autonomous.py
       - name: Export permitted data
-        if: env.MODE != 'preview'
+        id: publish
+        if: env.MODE != 'preview' && (env.MODE != 'telegram_control' || steps.telegram.outputs.changed == 'true')
         shell: bash
         run: |
           if [[ -z "$GOOGLE_SERVICE_ACCOUNT_JSON" || "$PUBLIC_DATA_ALLOWED" != "true" ]]; then
@@ -171,12 +201,16 @@ jobs:
             exit 1
           fi
           python export_json.py
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
+        if: steps.publish.outputs.ready == 'true'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.publish.outputs.ready == 'true'
         with:
           path: docs
   deploy:
     needs: build
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

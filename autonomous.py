@@ -114,7 +114,7 @@ def notify(book,items,today,read,write,post=None):
     if len(urgent)>10:lines.append(f'... và {len(urgent)-10} mục khác.')
     url=getattr(book,'url','');lines.append('Mở Google Sheets: '+url if isinstance(url,str) and url.startswith('https://docs.google.com/spreadsheets/') else 'Mở Google Sheets FilmOS để kiểm tra các tab nêu trên.')
     try:
-        res=post('https://api.telegram.org/bot'+token+'/sendMessage',json={'chat_id':chat,'text':'\n'.join(lines),'disable_web_page_preview':True},timeout=15)
+        res=post('https://api.telegram.org/bot'+token+'/sendMessage',json={'chat_id':chat,'text':'\n'.join(lines),'disable_web_page_preview':True,**({'reply_markup':{'inline_keyboard':[[{'text':'Xem mục doanh thu cần duyệt','callback_data':'pending'}]]}} if enabled('FILMOS_TELEGRAM_CONTROL_ALLOWED') else {})},timeout=15)
         if not res.ok or res.json().get('ok') is not True:return 'delivery_failed'
     except Exception:return 'delivery_failed' # no exception text: request URL may contain token
     write(book,'REVENUE_DISCOVERY_STATE',[dict(state_id=STATE,updated_at=datetime.now(timezone.utc).isoformat(timespec='seconds'),result=fp)])
