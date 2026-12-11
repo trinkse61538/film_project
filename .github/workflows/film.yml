@@ -64,6 +64,7 @@ jobs:
       MOJO_ALLOWED: ${{ vars.MOJO_ALLOWED }}
       MOVEEK_ALLOWED: ${{ vars.MOVEEK_ALLOWED }}
       CINELINK_DISCOVERY_ALLOWED: ${{ vars.CINELINK_DISCOVERY_ALLOWED }}
+      VTV_PROJECT_DISCOVERY_ALLOWED: ${{ vars.VTV_PROJECT_DISCOVERY_ALLOWED }}
       GALAXY_DISCOVERY_ALLOWED: ${{ vars.GALAXY_DISCOVERY_ALLOWED }}
       MODE: ${{ inputs.mode || (github.event_name == 'push' && 'export_analysis') || (github.event.schedule == '17 0,12 * * *' && 'revenue_live') || (github.event.schedule == '17 6,18 * * *' && 'revenue_hot') || (github.event.schedule == '17 4,8,16 * * *' && 'release_watch') || 'sync' }}
       FILMOS_AUTO_APPROVAL_ALLOWED: ${{ vars.FILMOS_AUTO_APPROVAL_ALLOWED }}

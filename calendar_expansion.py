@@ -70,25 +70,8 @@ def annual_heading(soup,year):
     return any(re.search(r'\bphim\b.*\bviet nam\b.*\b'+str(year)+r'\b',x) for x in labels)
 
 def moveek_annual(soup,url,year):
-    """Annual VN calendar is a source claim, not proof of official theatrical date."""
-    out={};heading=annual_heading(soup,year)
-    if heading:
-        for a in soup.select('a[href]'):
-            if a.find_parent(['aside','footer','nav']):continue
-            u=urljoin(url,a['href']);v=a.get_text(' ',strip=True)
-            if not url_ok('MOVEEK',u):continue
-            # Explicit date and title in same anchor. Also support a time/date element inside the link.
-            m=re.fullmatch(r'\s*'+D_M+r'\s+(.+)',v)
-            if not m:continue
-            d=dmy(m[1],m[2],m[3] or year);title=m[4].strip()
-            if not d or d.year!=year or not 2<=len(title)<=180 or not re.search('[a-z]',norm(title)):continue
-            if norm(title).startswith(('phim viet','xem them')):continue
-            obs=dict(source='MOVEEK',source_url=u,title=title,date=d.isoformat(),country=True,director='',kind='annual')
-            k=canonical('MOVEEK',u)
-            if k in out and out[k]!=obs:out[k]=None
-            elif k not in out:out[k]=obs
-    print('MOVEEK_DIAG1672',f'year={year}; heading={int(heading)}; anchors={len(soup.select("a[href]"))}; movie_links={sum(url_ok("MOVEEK",urljoin(url,a["href"])) for a in soup.select("a[href]"))}; dated={sum(v is not None for v in out.values())}',flush=True)
-    return [v for v in out.values() if v]
+    from discovery_resolution import moveek_annual as parse
+    return parse(soup,url,year)
 
 def list_cinema(src,soup,url):
     """Only recognized calendar pages. Detail must corroborate country/date."""
@@ -141,10 +124,13 @@ def parse_detail(src,soup,u,job):
         for m in re.findall(r'(?i)^(?:Dự\s+kiến\s+)?(?:Ngày\s+)?(?:khởi\s+chiếu|phát\s+hành\s+tại\s+Việt\s+Nam)\s*:?\s*'+DATE,v):
             d=dmy(*m)
             if d:dates.add(d)
-        if n in ('khoi chieu','ngay khoi chieu','du kien khoi chieu','phat hanh tai viet nam'):
+        if n in ('khoi chieu','ngay khoi chieu','du kien khoi chieu','phat hanh tai viet nam','du kien phat hanh tai viet nam'):
             m=re.match(DATE,nxt)
             if m and (d:=dmy(*m.groups())):dates.add(d)
             m=re.fullmatch(r'(\d{1,2})\s+tháng\s+(\d{1,2}),?\s+(\d{4})',nxt,re.I)
+            if m and (d:=dmy(*m.groups())):dates.add(d)
+        if src=='CINEMATONE':
+            m=re.fullmatch(r'(?:Dự kiến\s+)?Phát hành tại Việt Nam\s*:?\s*(\d{1,2})\s+tháng\s+(\d{1,2}),?\s+(\d{4})',v,re.I)
             if m and (d:=dmy(*m.groups())):dates.add(d)
         if n=='quoc gia' or n.startswith('quoc gia '):
             v2=norm(nxt) if n=='quoc gia' else n.removeprefix('quoc gia ')
@@ -261,10 +247,10 @@ def run(book,t=None,fetchers=None,read=None,write=None):
             # Prioritize URLs never checked; skip past dates and per-URL cooldowns.
             def sid(j):return PREFIX+src.lower()+':detail:'+key(canonical(src,j['url']))
             jobs=[j for j in jobs if not j['date'] or in_window(day(j['date']),today)]
-            due=[j for j in jobs if state.get(sid(j),{}).get('next_due','')<=stamp]
+            due=[j for j in jobs if state.get(sid(j),{}).get('next_due','')<=stamp or (src=='CINEMATONE' and state.get(sid(j),{}).get('result')=='unverified_detail')]
             due.sort(key=lambda j:(state.get(sid(j),{}).get('updated_at',''),j.get('date',''),j['url']))
             for j in due[:12]:
-                n+=1;result='unverified_detail'
+                n+=1;result='unverified_detail_1673'
                 try:
                     o=parse_detail(src,soup_of(fetch(j['url'])),j['url'],j)
                     if o:obs.append(o);result='observed'
@@ -281,4 +267,6 @@ def run(book,t=None,fetchers=None,read=None,write=None):
         logs.append(dict(run_id=str(uuid.uuid4()),started_at=stamp,finished_at=datetime.now(timezone.utc).isoformat(timespec='seconds'),source='CALENDAR_'+src+'_1672',status='partial' if errors else 'success',rows_written='0',message=msg))
     if updates:write(book,'REVENUE_DISCOVERY_STATE',updates)
     if logs:write(book,'CRAWL_LOG',logs)
-    return stage(book,obs,read,write,t) if obs else 0
+    written=stage(book,obs,read,write,t) if obs else 0
+    from discovery_resolution import reconcile
+    return written+reconcile(book,read,write,t)

@@ -131,5 +131,7 @@ def main():
     run(b,start,end,clock=t,priority=True)
     from calendar_expansion import run as expand_calendar
     expand_calendar(b,t=t)
+    from discovery_resolution import run_press
+    run_press(b,t=t)
 
 if __name__=='__main__':main()
