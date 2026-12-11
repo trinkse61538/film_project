@@ -8,7 +8,7 @@ import unicodedata
 
 TZ=ZoneInfo('Asia/Ho_Chi_Minh')
 PREFIX='up1671:'
-FIELDS='project_id film_id title stage genres producer director cast_confirmed planned_release_date source_url updated_at'.split()
+FIELDS='project_id film_id title stage genres producer director cast_confirmed planned_release_date source_url updated_at alternate_titles identity_note'.split()
 PLANNED={'planned','announced','in production','post production','pre production','pre-production','post-production'}
 STOP={'released','canceled','cancelled','rumored'}
 
@@ -154,10 +154,14 @@ def _visible_projects_1671(films,projects,today):
         push(sorted(rows,key=lambda r:r.get('project_id',''))[0])
     return sorted(out,key=lambda p:(not bool(p.get('planned_release_date')),p.get('planned_release_date',''),norm(p.get('title'))))
 
-def visible_projects(films,projects,today):
+def _project_before_aliases(films,projects,today):
     from calendar_expansion import PREFIX as CALENDAR_PREFIX, overlay
     base=_visible_projects_1671(films,[p for p in projects if not str(p.get('project_id','')).startswith(CALENDAR_PREFIX)],today)
     return overlay(base,films,projects,today)
+
+def visible_projects(films,projects,today):
+    from project_aliases import alias_projection
+    return alias_projection(films,projects,today,_project_before_aliases)[0]
 
 def stage_sources(book,observations,films,read,write,t):
     today=t.astimezone(TZ).date();stamp=t.isoformat(timespec='seconds');old={r['project_id']:r for r in read(book,'UPCOMING_PROJECTS')};changes=[];reviews=[]
@@ -179,7 +183,7 @@ def stage_sources(book,observations,films,read,write,t):
     return len(changes)
 
 def sync(book,read,write,t=None):
-    t=t or datetime.now(timezone.utc);today=t.astimezone(TZ).date();films=read(book,'FILMS');projects=read(book,'UPCOMING_PROJECTS');old={r['project_id']:r for r in projects};visible=visible_projects(films,projects,today);changes=[];keep={r['project_id'] for r in visible}
+    t=t or datetime.now(timezone.utc);today=t.astimezone(TZ).date();films=read(book,'FILMS');projects=read(book,'UPCOMING_PROJECTS');old={r['project_id']:r for r in projects};visible=_project_before_aliases(films,projects,today);changes=[];keep={r['project_id'] for r in visible}
     for p in visible:
         if not p['project_id'].startswith(PREFIX+'film:'):continue
         prev=old.get(p['project_id'],{})
@@ -188,6 +192,9 @@ def sync(book,read,write,t=None):
     for k,p in old.items():
         if k.startswith(PREFIX+'film:') and k not in keep and p.get('verification_status')=='public_verified':changes.append(dict(project_id=k,verification_status='archived'))
     if changes:write(book,'UPCOMING_PROJECTS',changes)
+    from project_aliases import alias_projection
+    visible,alias_stats=alias_projection(films,projects,today,_project_before_aliases)
+    print('ALIAS1674', 'raw_visible='+str(len(keep))+'; canonical_visible='+str(len(visible))+'; '+ '; '.join(f'{k}={v}' for k,v in alias_stats.items()),flush=True)
     print(f'UPCOMING1671 visible={len(visible)}; dated={sum(bool(p.get("planned_release_date")) for p in visible)}; undated={sum(not p.get("planned_release_date") for p in visible)}; writes={len(changes)}',flush=True)
     return visible
 
