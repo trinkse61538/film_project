@@ -80,6 +80,10 @@ class Fetcher:
                 u=urljoin(u,r.headers['Location']);continue
             if r.status_code!=200:raise PageError('HTTP '+str(r.status_code))
             if 'html' not in r.headers.get('Content-Type','').lower():raise PageError('not HTML')
+            if self.source in ('MOVEEK','CINEMATONE','CINELINK'):
+                from calendar_expansion import decode_html
+                try:return decode_html(r,self.source)
+                except (ValueError,UnicodeError) as e:raise PageError('calendar_decode_failed') from e
             return decode_dtp_html(r) if self.source == 'DOANHTHUPHIM' else r.text
         raise PageError('redirect limit')
 

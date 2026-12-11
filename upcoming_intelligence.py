@@ -121,7 +121,7 @@ def source_project(r,today,stamp):
     if not d or not today<=d<=today+timedelta(days=730) or not moveek_url(u) or r.get('country')!='VN' or not r.get('title'):return None
     return dict(project_id=PREFIX+'moveek:'+key(urlsplit(u).path.rstrip('/')),title=r['title'],stage='Lịch dự kiến · Moveek (1 nguồn)',genres=r.get('genres',''),director=r.get('director',''),planned_release_date=d.isoformat(),source_url=u,updated_at=stamp,verification_status='public_verified')
 
-def visible_projects(films,projects,today):
+def _visible_projects_1671(films,projects,today):
     """Manual records win; stable IDs/title aliases dedupe; auto rows cannot override conflicts."""
     by={f.get('film_id'):f for f in films if f.get('film_id')}; aliases=defaultdict(set)
     for f in by.values():
@@ -153,6 +153,11 @@ def visible_projects(films,projects,today):
         if n in aliases or len({r['planned_release_date'] for r in rows})!=1:continue # existing film or unresolved source conflict
         push(sorted(rows,key=lambda r:r.get('project_id',''))[0])
     return sorted(out,key=lambda p:(not bool(p.get('planned_release_date')),p.get('planned_release_date',''),norm(p.get('title'))))
+
+def visible_projects(films,projects,today):
+    from calendar_expansion import PREFIX as CALENDAR_PREFIX, overlay
+    base=_visible_projects_1671(films,[p for p in projects if not str(p.get('project_id','')).startswith(CALENDAR_PREFIX)],today)
+    return overlay(base,films,projects,today)
 
 def stage_sources(book,observations,films,read,write,t):
     today=t.astimezone(TZ).date();stamp=t.isoformat(timespec='seconds');old={r['project_id']:r for r in read(book,'UPCOMING_PROJECTS')};changes=[];reviews=[]

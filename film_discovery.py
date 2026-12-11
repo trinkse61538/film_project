@@ -10,6 +10,7 @@ from film_identity import norm, names, tmdb_id
 from crawl import tmdb, film_record
 from coverage import save_movies
 import upcoming_intelligence as upcoming
+import calendar_expansion as calendar
 from multi_revenue import Fetcher, SourceStop, PageError, soup_of, HOSTS
 
 MOVE='https://moveek.com'; CINE='https://cinematone.info'; GAL='https://www.galaxycine.vn'
@@ -113,7 +114,7 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None,priority=False):
     # Reuse guarded public Fetcher with per-host robots checks, budgets and stops.
     HOSTS.update({'MOVEEK':{'moveek.com','www.moveek.com'},'GALAXY':{'galaxycine.vn','www.galaxycine.vn'}})
     def get(source):return fetchers[source] if fetchers is not None else Fetcher(source,limit=24)
-    now_paths=set();listing_updates={};fresh_moveek=[]
+    now_paths=set();listing_updates={};fresh_moveek=[];calendar_claims=[]
     for source in FLAGS:
         if not enabled(source):log(source,'skipped','source not enabled; permission required');continue
         count=0;fail=0;found={};status='success'
@@ -133,7 +134,14 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None,priority=False):
                 years=list(range(max(start,2011 if source=='MOVEEK' else 2018),end+1));years=years[-3:]
                 for year in years:
                     u=MOVE+f'/phim-viet-nam-{year}/' if source=='MOVEEK' else CINE+f'/movies/nations/vietnam/{year}.htm'
-                    try:found.update(list_links(source,fetch(u),u,year))
+                    try:
+                        html=fetch(u);claims=[]
+                        if source=='MOVEEK':
+                            claims=calendar.moveek_annual(soup_of(html),u,year);calendar_claims.extend(claims)
+                        try:found.update(list_links(source,html,u,year))
+                        except PageError:
+                            if not claims:raise
+                        for claim in claims:found[claim['source_url']]=claim['title']
                     except PageError as e:fail+=1;log(source+'_LIST','partial',str(e))
             annual_urls=set(found) if source=='MOVEEK' else set()
             # Annual VN listing has stronger country proof than mixed-country calendar.
@@ -209,7 +217,9 @@ def run(book,start,end,fetchers=None,tmdb_fetch=None,clock=None,priority=False):
         if listing_updates:upsert(book,'REVENUE_DISCOVERY_STATE',list(listing_updates.values()))
     upsert(book,'FILMS',new)
     changes=[r for k,r in queue.items() if r!=old.get(k)];upsert(book,'FILM_DISCOVERY',changes)
-    if fresh_moveek:upcoming.stage_sources(book,fresh_moveek,films,read_rows,upsert,now)
+    calendar_claims.extend(dict(source='MOVEEK',source_url=r['source_url'],title=r['title'],date=r['release_date_vn'],country=r.get('country')=='VN',director=r.get('director',''),kind='detail') for r in fresh_moveek if r.get('status')!='rejected')
+    rejected_urls={calendar.canonical('MOVEEK',r['source_url']) for r in queue.values() if r.get('source')=='MOVEEK' and r.get('status')=='rejected' and calendar.url_ok('MOVEEK',r.get('source_url',''))}
+    if calendar_claims:calendar.stage(book,[o for o in calendar_claims if calendar.canonical('MOVEEK',o['source_url']) not in rejected_urls],read_rows,upsert,now)
     log('FILM_DISCOVERY','partial' if errors else 'success',f'range={start}-{end}; details={details}; new_local={added}; new_tmdb={added_tmdb}; linked_observations={linked}; tmdb_searches={tmdb_calls}; errors={errors}',added+added_tmdb)
     upsert(book,'CRAWL_LOG',logs)
     for r in logs:print(r['source'],r['status'],r['message'])

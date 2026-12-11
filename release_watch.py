@@ -129,5 +129,7 @@ def main():
     from upcoming_intelligence import long_windows
     ranges=long_windows(t);start=min(x[0].year for x in ranges);end=max(x[1].year for x in ranges)
     run(b,start,end,clock=t,priority=True)
+    from calendar_expansion import run as expand_calendar
+    expand_calendar(b,t=t)
 
 if __name__=='__main__':main()
