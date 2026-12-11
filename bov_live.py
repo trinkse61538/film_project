@@ -187,7 +187,10 @@ def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smar
                     continue
                 n=parsed[1];p=lp.live_slot(t)[1] if lp.active(by[fid],t,listed) else period;sid=('bov149:' if isnew else 'bov162v1:' if generic else 'bov149v1:')+key(fid,u,day,p,n);counts['verified']+=1;done.add(fid)
                 prev=next((r for r in sorted(old,key=lambda r:(r.get('as_of',''),r.get('captured_at','')),reverse=True) if r.get('film_id')==fid and r.get('source_url')==u and r.get('scope')=='VN' and r.get('revenue_period')=='total' and str(r.get('revenue_vnd','')).isdigit()),None)
-                if prev and (trusted_new(prev) or str(prev.get('snapshot_id','')).startswith(('bov149v1:','bov149hist:','bov161v1:','bov162v1:'))) and n<int(prev['revenue_vnd']):counts['decrease_review']+=1;reason='decrease_review';next_due=t+timedelta(hours=12);continue
+                if prev and (trusted_new(prev) or str(prev.get('snapshot_id','')).startswith(('bov149v1:','bov149hist:','bov161v1:','bov162v1:'))) and n<int(prev['revenue_vnd']):
+                    from autonomous import stage_decrease
+                    stage_decrease(book,by[fid],u,day,prev['revenue_vnd'],n,read_rows,upsert)
+                    counts['decrease_review']+=1;reason='decrease_review';next_due=t+timedelta(hours=12);continue
                 if sid in ids:counts['duplicate_slot_amount']+=1;continue
                 out.append(dict(snapshot_id=sid,film_id=fid,as_of=day,revenue_period='total',revenue_vnd=str(n),scope='VN',source_url=u,captured_at=iso(now or datetime.now(timezone.utc))));ids.add(sid);counts['snapshots']+=1
             except Blocked as e:

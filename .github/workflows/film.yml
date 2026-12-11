@@ -64,6 +64,8 @@ jobs:
       MOVEEK_ALLOWED: ${{ vars.MOVEEK_ALLOWED }}
       GALAXY_DISCOVERY_ALLOWED: ${{ vars.GALAXY_DISCOVERY_ALLOWED }}
       MODE: ${{ inputs.mode || (github.event_name == 'push' && 'export_analysis') || (github.event.schedule == '17 0,12 * * *' && 'revenue_live') || (github.event.schedule == '17 6,18 * * *' && 'revenue_hot') || (github.event.schedule == '17 4,8,16 * * *' && 'release_watch') || 'sync' }}
+      FILMOS_AUTO_APPROVAL_ALLOWED: ${{ vars.FILMOS_AUTO_APPROVAL_ALLOWED }}
+      FILMOS_PUBLIC_REVIEW_COUNT_ALLOWED: ${{ vars.FILMOS_PUBLIC_REVIEW_COUNT_ALLOWED }}
       FILMOS_SCHEDULE: ${{ github.event.schedule }}
       FILMOS_SCHEDULE_SLOT: ${{ inputs.schedule_slot }}
       START_YEAR: ${{ inputs.start_year }}
@@ -153,6 +155,13 @@ jobs:
               python multi_revenue.py --mode live
               python revenue_expand.py --start 2013 --end "$(TZ=Asia/Ho_Chi_Minh date +%Y)" --limit 0 ;;
           esac
+      - name: Autonomous data and review digest
+        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && (env.MODE == 'sync' || env.MODE == 'release_watch' || env.MODE == 'revenue_hot' || env.MODE == 'revenue_live' || env.MODE == 'import')
+        env:
+          FILMOS_REVIEW_TELEGRAM_ALLOWED: ${{ vars.FILMOS_REVIEW_TELEGRAM_ALLOWED }}
+          FILMOS_TELEGRAM_BOT_TOKEN: ${{ secrets.FILMOS_TELEGRAM_BOT_TOKEN }}
+          FILMOS_TELEGRAM_CHAT_ID: ${{ secrets.FILMOS_TELEGRAM_CHAT_ID }}
+        run: python autonomous.py
       - name: Export permitted data
         if: env.MODE != 'preview'
         shell: bash

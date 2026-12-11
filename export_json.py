@@ -101,6 +101,9 @@ def build(book):
     logs=read_rows(book,'CRAWL_LOG')
     from reliable_live import public_health
     result['live_health']=public_health(result['films'],result['box_office'],logs)
+    from autonomous import public_counts
+    review_counts=public_counts(book,read_rows)
+    if review_counts is not None:result['review_counts']=review_counts
     result['crawl_log']=[{k:r.get(k,'') for k in ('source','status','started_at','finished_at','rows_written','message')} for r in logs][-30:][::-1]
     result['source_health']=source_health(logs)
     controls=read_rows(book,LIFECYCLE_SHEET)
@@ -118,7 +121,7 @@ def build(book):
         if fid and x.get('status')=='linked' and v:first[fid]=min(v,first.get(fid,v))
     created={x.get('film_id') for x in discovery if x.get('film_id') and vn_date(x.get('created_at',''))==today}
     result['discovery_summary']={'new_films_today':len(created),'observations':len(discovery),'linked_films':len(first),'first_seen_today':sum(vn_date(v)==today for v in first.values()),'without_tmdb':sum(not tmdb_id(f) for f in result['films']), 'unresolved_observations':sum(x.get('status') in ('pending','review') for x in discovery),'upcoming':sum(f.get('release_date_vn','')>today for f in result['films'])}
-    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.6.4';return result
+    result['updated_at']=datetime.now(timezone.utc).isoformat(); result['mode']='live';result['version']='1.6.5';return result
 if __name__=='__main__':
     if os.getenv('PUBLIC_DATA_ALLOWED','').lower()!='true':raise SystemExit('Public data publication not enabled')
     out=Path('docs/data/database.json');out.parent.mkdir(exist_ok=True);out.write_text(json.dumps(build(spreadsheet()),ensure_ascii=False),encoding='utf-8')
