@@ -12,7 +12,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, revenue_hot, release_watch, bov_live_probe, import, init, preview, telegram_control]
+        options: [sync, film_discovery, backfill, enrich, coverage, boxoffice_backfill, revenue_discovery, revenue_reconcile, revenue_recovery, revenue_gap, revenue_completion, press_expansion, revenue_expand, historical_mining, historical_mining_preview, lifecycle_sync, export_analysis, smart_backfill, revenue_live, revenue_hot, release_watch, bov_live_probe, import, init, preview, telegram_control, daily_briefing]
         default: sync
       schedule_slot:
         type: string
@@ -79,43 +79,43 @@ jobs:
       - run: pip install -r requirements.txt
       # Tests use fake data; never let test fixtures write production job summaries/outputs.
       - run: env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT python -m unittest discover -s tests
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
         env:
           MOJO_ALLOWED: "false"
           DANTRI_REVENUE_ALLOWED: "false"
           TIENPHONG_REVENUE_ALLOWED: "false"
       - run: node tests/test_search.js
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_worker.mjs
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_filmography.mjs
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_revenue_query.mjs
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_table_tools.js
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_history_groups.js
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_source_labels_1411.js
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_lifecycle_ui_150.js
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_ai_151.mjs
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_analyst_152.mjs
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_executive_155.js
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_market_160.js
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_live_health_162.js
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_executive_163.js
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_scheduler_162.mjs
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - run: node tests/test_operations_164.mjs
-        if: env.MODE != 'telegram_control'
+        if: env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
       - name: Optional BOV browser runtime
         if: env.BOV_NEW_ALLOWED == 'true' && env.BOV_BROWSER_ALLOWED == 'true' && (env.MODE == 'revenue_live' || env.MODE == 'revenue_hot' || env.MODE == 'bov_live_probe' || env.MODE == 'sync')
         run: |
@@ -123,7 +123,7 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Sync Google Sheets
         id: sync
-        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.MODE != 'preview' && env.MODE != 'export_analysis' && env.MODE != 'telegram_control'
+        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && env.MODE != 'preview' && env.MODE != 'export_analysis' && env.MODE != 'telegram_control' && env.MODE != 'daily_briefing'
         shell: bash
         run: |
           case "$MODE" in
@@ -191,9 +191,19 @@ jobs:
           FILMOS_TELEGRAM_BOT_TOKEN: ${{ secrets.FILMOS_TELEGRAM_BOT_TOKEN }}
           FILMOS_TELEGRAM_CHAT_ID: ${{ secrets.FILMOS_TELEGRAM_CHAT_ID }}
         run: python autonomous.py
+      - name: Daily briefing tests (short modes)
+        if: env.MODE == 'telegram_control' || env.MODE == 'daily_briefing'
+        run: env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT python -m unittest discover -s tests -p test_briefing_167.py
+      - name: Daily market briefing
+        if: env.GOOGLE_SERVICE_ACCOUNT_JSON != '' && vars.FILMOS_DAILY_BRIEFING_ALLOWED == 'true' && (env.MODE == 'daily_briefing' || env.MODE == 'telegram_control' || env.MODE == 'sync' || env.MODE == 'release_watch' || env.MODE == 'revenue_hot' || env.MODE == 'revenue_live')
+        env:
+          FILMOS_DAILY_BRIEFING_ALLOWED: ${{ vars.FILMOS_DAILY_BRIEFING_ALLOWED }}
+          FILMOS_TELEGRAM_BOT_TOKEN: ${{ secrets.FILMOS_TELEGRAM_BOT_TOKEN }}
+          FILMOS_TELEGRAM_CHAT_ID: ${{ secrets.FILMOS_TELEGRAM_CHAT_ID }}
+        run: python daily_briefing.py
       - name: Export permitted data
         id: publish
-        if: env.MODE != 'preview' && (env.MODE != 'telegram_control' || steps.telegram.outputs.changed == 'true')
+        if: env.MODE != 'preview' && env.MODE != 'daily_briefing' && (env.MODE != 'telegram_control' || steps.telegram.outputs.changed == 'true')
         shell: bash
         run: |
           if [[ -z "$GOOGLE_SERVICE_ACCOUNT_JSON" || "$PUBLIC_DATA_ALLOWED" != "true" ]]; then
