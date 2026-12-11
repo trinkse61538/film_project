@@ -15,7 +15,7 @@ export function dueSlots(now,lookback=90){
 }
 const REPO='trinkse61538/film_project';
 export async function github(env,path,opts={},get=fetch){
- return get(`https://api.github.com/repos/${REPO}/${path}`,{signal:AbortSignal.timeout(15000),...opts,headers:{Authorization:`Bearer ${env.GITHUB_TOKEN}`,Accept:'application/vnd.github+json','User-Agent':'FilmOS-scheduler/1.6.2','X-GitHub-Api-Version':'2022-11-28',...(opts.headers||{})}});
+ return get(`https://api.github.com/repos/${REPO}/${path}`,{signal:AbortSignal.timeout(15000),...opts,headers:{Authorization:`Bearer ${env.GITHUB_TOKEN}`,Accept:'application/vnd.github+json','User-Agent':'FilmOS-scheduler/1.6.4','X-GitHub-Api-Version':'2022-11-28',...(opts.headers||{})}});
 }
 // Check for active/queued workflow; fail closed on API errors. A separate operator
 // dispatch between check and POST is still possible; workflow concurrency remains on.
@@ -35,7 +35,7 @@ export class SlotLedger {
  constructor(state,env){this.state=state;this.env=env;}
  async fetch(request){
   if(request.method!=='POST')return new Response('Method not allowed',{status:405});
-  const now=Date.now();if(this.env.SCHEDULER_ENABLED!=='true'||!this.env.GITHUB_TOKEN)return Response.json({status:'disabled'});
+  const now=Date.now();if(this.env.SCHEDULER_ENABLED!=='true'||!this.env.GITHUB_TOKEN)return Response.json({status:'disabled',reason:this.env.SCHEDULER_ENABLED!=='true'?'scheduler_disabled':'missing_token'});
   const slots=dueSlots(now);if(!slots.length)return Response.json({status:'nothing_due'});
   const store=this.state.storage;
   // A single global lease prevents overlapping ticks. A crash delays new dispatches
@@ -57,6 +57,13 @@ export class SlotLedger {
  }
 }
 export default {
- async scheduled(_event,env,ctx){ctx.waitUntil((async()=>{const id=env.SLOTS.idFromName('film-project-main');const res=await env.SLOTS.get(id).fetch('https://internal/tick',{method:'POST'});console.log('FilmOS tick',await res.text());})());},
+ async scheduled(event,env,ctx){
+  const started=Date.now();const scheduledAt=Number.isFinite(event?.scheduledTime)?new Date(event.scheduledTime).toISOString():null;
+  console.log(JSON.stringify({event:'cron_tick_start',version:'1.6.4',scheduled_at:scheduledAt,cron:event?.cron||'',enabled:env.SCHEDULER_ENABLED==='true',token_configured:!!env.GITHUB_TOKEN}));
+  ctx.waitUntil((async()=>{
+   try{const id=env.SLOTS.idFromName('film-project-main');const res=await env.SLOTS.get(id).fetch('https://internal/tick',{method:'POST'});if(!res.ok)throw Error('ledger HTTP '+res.status);const d=await res.json();console.log(JSON.stringify({event:'cron_tick_result',status:d.status,slot:d.slot||null,http:d.http||null,reason:d.reason||null,duration_ms:Date.now()-started}));}
+   catch(e){console.error(JSON.stringify({event:'cron_tick_error',kind:e?.name||'Error'}));throw e;}
+  })());
+ },
  async fetch(){return new Response('FilmOS scheduler: cron only',{status:404});}
 };

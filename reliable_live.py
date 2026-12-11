@@ -22,6 +22,20 @@ def safe_detail(url):
 def recheck_old_parser(url,state):
     return safe_detail(url) and state.get('result')=='legacy_total_or_identity_unconfirmed'
 
+def recheck_opt_in(url,state,fid,imports,now):
+    """One permission-transition retry; never override robots/HTTP/decrease cooldowns.
+    Old v1.6.2 ambiguous failures qualify only with matching staged evidence.
+    New explicit awaiting-opt-in state qualifies directly; next parse replaces it.
+    """
+    if os.getenv('BOV_LEGACY_TOTAL_V162_ALLOWED','').lower()!='true' or not fid or not safe_detail(url):return False
+    reason=state.get('result')
+    if reason not in ('legacy_total_or_identity_unconfirmed_162','legacy_awaiting_opt_in_164'):return False
+    stamp=parsed_time(state.get('updated_at')); due=parsed_time(state.get('next_due'))
+    if not stamp or not due or not stamp<=now<due:return False
+    if reason=='legacy_awaiting_opt_in_164':return True
+    day=stamp.astimezone(lp.TZ).date().isoformat()
+    return any(r.get('film_id')==fid and r.get('source_url')==url and r.get('kind')=='revenue' and r.get('scope')=='VN' and r.get('revenue_period')=='total' and r.get('as_of')==day and r.get('approval') in ('pending','approved') and str(r.get('result','')).startswith(('review: v1.6.2: nhãn Doanh số','applied')) and str(r.get('import_id','')).startswith('live161:') for r in imports)
+
 def visible(html):
     s=BeautifulSoup(html,'html.parser')
     for el in s.select('script,style,noscript,template,[hidden],[aria-hidden="true"],.hidden,.d-none,.sr-only,[style]'):
@@ -121,7 +135,8 @@ def health_status(logs,out):
     for r in logs:
         for k,v in re.findall(r'(\w+)=(\d+)',r.get('message','')):counts[k]+=int(v)
     if out:return 'partial' if states&{'failed','partial'} or counts['decrease_review'] else 'success'
-    if states&{'failed','partial'} or counts['source_cooldown'] or counts['decrease_review'] or (counts['eligible'] and counts['permission_disabled']==len(logs)):return 'no_new_degraded'
+    if states&{'failed','partial'} or counts['decrease_review'] or counts['source_unavailable'] or counts['blocked'] or counts['page_error'] or (counts['eligible'] and counts['permission_disabled']==len(logs)):return 'no_new_degraded'
+    if not counts['attempted'] and (counts['source_cooldown'] or counts['cooldown']):return 'cooldown'
     if counts['duplicate_slot_amount'] or counts['verified']:return 'no_change'
     return 'no_new' # no work, permission disabled or nothing due; never claim data collected
 
@@ -138,6 +153,7 @@ def workflow_report(logs,out):
     if path:=os.getenv('GITHUB_STEP_SUMMARY'):
         with open(path,'a',encoding='utf-8') as f:f.write(f'\n### Live data health\n\nStatus: **{status}** · New snapshots: **{n}**\n')
     if status in ('partial','no_new_degraded'):print('::warning::Live collection degraded; dashboard export can still succeed',flush=True)
+    elif status=='cooldown':print('::warning::Live sources in cooldown; no new collection attempted',flush=True)
     return status
 
 def public_health(films,history,logs,now=None):
@@ -146,5 +162,5 @@ def public_health(films,history,logs,now=None):
     last=max((r['captured_at'] for r in observations),key=lambda v:parsed_time(v),default='')
     checks=[r for r in logs if r.get('source')=='LIVE_HEALTH_162' and parsed_time(r.get('finished_at')) and parsed_time(r['finished_at'])<=t]
     check=max(checks,key=lambda r:parsed_time(r['finished_at']),default={});status=check.get('status','unknown')
-    if status not in {'success','partial','no_new_degraded','no_change','no_new'}:status='unknown'
+    if status not in {'success','partial','no_new_degraded','no_change','no_new','cooldown'}:status='unknown'
     return dict(last_check=check.get('finished_at',''),last_observation=last,status=status,new_snapshots=int(check['rows_written']) if str(check.get('rows_written','')).isdigit() else 0)

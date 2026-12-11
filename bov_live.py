@@ -129,9 +129,13 @@ def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smar
     if only_film:jobs=[j for j in jobs if j[0]==only_film]
     ids={r.get('snapshot_id') for r in old};known_new={r['film_id'] for r in old if trusted_new(r)};out=[];stats=[];done=set();nleft=min(48,max(1,limit))
     def state_id(u):return 'bov149:'+key(u)
-    def due(u):
-        # Recheck only a previous-version parser mismatch once; never a source block/HTTP failure.
-        if rl.recheck_old_parser(u,states.get(state_id(u),{})):return True
+    # Only read the import queue for the specific migration that can use it.
+    permission_retry=enabled('BOV_LEGACY_TOTAL_V162_ALLOWED')
+    imports=read_rows(book,'SOURCE_IMPORT') if permission_retry and any(r.get('result')=='legacy_total_or_identity_unconfirmed_162' for r in states.values()) else []
+    def due(u,fid=None):
+        state=states.get(state_id(u),{})
+        # Retain v1.6.2 migration and permit a single newly-authorized detail retry.
+        if rl.recheck_old_parser(u,state) or rl.recheck_opt_in(u,state,fid,imports,t):return True
         try:return datetime.fromisoformat(states.get(state_id(u),{}).get('next_due',''))<=t
         except (ValueError,TypeError):return True
     def log(source,status,counts,started):
@@ -144,17 +148,18 @@ def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smar
         if not use:counts['permission_disabled']=1;log(source,'skipped',counts,start);continue
         if not selected:log(source,'skipped',counts,start);continue
         if not due(root):counts['source_cooldown']=1;log(source,'skipped',counts,start);continue
+        if not any(due(u,fid) for fid,u in selected):counts['cooldown']=len(selected);log(source,'skipped',counts,start);continue
         try:get=factory()
         except (Blocked,SourceError,requests.RequestException) as e:
             counts['source_unavailable']=1;print(source,str(e) if isinstance(e,(Blocked,SourceError)) else type(e).__name__);upsert(book,'REVENUE_DISCOVERY_STATE',[dict(state_id=state_id(root),url=root,updated_at=stamp,next_due=iso(t+timedelta(hours=12)),result='source_unavailable')]);log(source,'failed',counts,start);continue
         selected.sort(key=lambda x:(lp.priority_key(by[x[0]],covered,t,listed), not (lp.curated_url(by[x[0]],films) and new_url(x[1])==lp.curated_url(by[x[0]],films)),states.get(state_id(x[1]),{}).get('updated_at',''),x[1]));blocked=False
         for fid,u in selected:
             if fid in done:continue
-            if not due(u):counts['cooldown']+=1;continue
+            if not due(u,fid):counts['cooldown']+=1;continue
             if nleft<=0 or (isnew and enabled('BOV_ALLOWED') and nleft<=12 and counts['verified']<counts['attempted']):counts['budget_remaining_jobs']+=1;continue
             nleft-=1;counts['attempted']+=1;reason='';next_due=t
             try:
-                html=get(u);generic=False
+                html=get(u);generic=False;awaiting_opt_in=False
                 if isnew:parsed,reason=parse_new(html,u,films)
                 else:
                     # Legacy fallback is permitted only when the page explicitly labels a cumulative total.
@@ -165,10 +170,13 @@ def run(book,now=None,new_fetch=None,old_fetch=None,limit=48,only_film=None,smar
                         observed=rl.legacy_amount(html,r,u) if gf and gf['film_id']==fid else None
                         if observed is not None:
                             if rl.generic_allowed(gf,u,films):f=gf;n=observed;generic=True
-                            elif lp.stage_candidate(book,gf,observed,day,u,'v1.6.2: nhãn Doanh số trang chi tiết; xác nhận tổng VN và quyền dùng trước duyệt. '+lp.BOV_TERMS,read_rows,upsert):counts['pending_review']+=1
+                            else:
+                                awaiting_opt_in=True
+                                counts['awaiting_opt_in']+=1
+                                if lp.stage_candidate(book,gf,observed,day,u,'v1.6.2: nhãn Doanh số trang chi tiết; xác nhận tổng VN và quyền dùng trước duyệt. '+lp.BOV_TERMS,read_rows,upsert):counts['pending_review']+=1
                         elif not gf:counts['identity_unconfirmed_162']+=1
                         else:counts['detail_amount_unconfirmed_162']+=1
-                    parsed=(f,n) if f and n is not None and slug_ids=={f['film_id']} else None;reason='ok' if parsed else 'legacy_total_or_identity_unconfirmed_162'
+                    parsed=(f,n) if f and n is not None and slug_ids=={f['film_id']} else None;reason='ok' if parsed else 'legacy_awaiting_opt_in_164' if awaiting_opt_in else 'legacy_total_or_identity_unconfirmed_164'
                 if not parsed or parsed[0]['film_id']!=fid:
                     counts[reason if not parsed else 'identity_mismatch']+=1;next_due=t+timedelta(hours=12)
                     print(source,urlsplit(u).path,reason if not parsed else 'identity_mismatch')
